@@ -14,6 +14,7 @@ import com.obitoabyss.bandit.telephony.TelephonyBitmasks
 import com.obitoabyss.bandit.ui.MainActivity
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
@@ -22,10 +23,18 @@ import kotlinx.coroutines.withContext
 class NetworkModeTileService : TileService() {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private var activeJob: Job? = null
 
     override fun onStartListening() {
         super.onStartListening()
         refreshTile()
+    }
+
+    override fun onStopListening() {
+        // Cancel any pending work immediately when user closes Quick Settings (zero battery linger)
+        activeJob?.cancel()
+        activeJob = null
+        super.onStopListening()
     }
 
     override fun onClick() {
@@ -41,9 +50,10 @@ class NetworkModeTileService : TileService() {
         }
 
         val prefs = BanditPrefs(this)
-        scope.launch {
+        activeJob?.cancel()
+        activeJob = scope.launch {
             val result = withContext(Dispatchers.IO) {
-                ShizukuTelephonyController.toggleNetworkMode(this@NetworkModeTileService, prefs)
+                ShizukuTelephonyController.toggleNetworkMode(this@NetworkModeTileService, prefs, source = "QS Tile")
             }
             if (!result.success) {
                 Toast.makeText(this@NetworkModeTileService, result.message, Toast.LENGTH_SHORT).show()
@@ -56,8 +66,22 @@ class NetworkModeTileService : TileService() {
         val tile = qsTile ?: return
         val prefs = BanditPrefs(this)
 
-        scope.launch {
-            val state = ShizukuTelephonyController.getShizukuState(this@NetworkModeTileService)
+        activeJob?.cancel()
+        activeJob = scope.launch {
+            val (state, subLabel, readMask) = withContext(Dispatchers.IO) {
+                val st = ShizukuTelephonyController.getShizukuState(this@NetworkModeTileService)
+                if (st != ShizukuState.READY) {
+                    Triple(st, "", -1L)
+                } else {
+                    val (subId, label) = ShizukuTelephonyController.resolveTargetSubId(
+                        this@NetworkModeTileService,
+                        prefs
+                    )
+                    val read = ShizukuTelephonyController.readCurrentNetworkMask(subId)
+                    Triple(st, label, if (read.success) read.mask else -1L)
+                }
+            }
+
             when (state) {
                 ShizukuState.NOT_INSTALLED -> {
                     tile.state = Tile.STATE_UNAVAILABLE
@@ -72,30 +96,23 @@ class NetworkModeTileService : TileService() {
                 ShizukuState.NO_PERMISSION -> {
                     tile.state = Tile.STATE_INACTIVE
                     tile.label = "Bandit 5G"
-                    setTileSubtitle(tile, "Grant Shizuku")
+                    setTileSubtitle(tile, "Grant Access")
                 }
                 ShizukuState.READY -> {
-                    val (subId, simLabel) = ShizukuTelephonyController.resolveTargetSubId(
-                        this@NetworkModeTileService,
-                        prefs
-                    )
-                    val read = withContext(Dispatchers.IO) {
-                        ShizukuTelephonyController.readCurrentNetworkMask(subId)
-                    }
-                    if (read.success) {
-                        val is5gOnly = TelephonyBitmasks.isNrOnly(read.mask)
+                    if (readMask > 0L) {
+                        val is5gOnly = TelephonyBitmasks.isNrOnly(readMask)
                         tile.state = if (is5gOnly) Tile.STATE_ACTIVE else Tile.STATE_INACTIVE
-                        tile.label = if (is5gOnly) "5G Only" else "Bandit 5G"
+                        tile.label = if (is5gOnly) "5G Locked" else "Bandit 5G"
                         val shortMode = when {
-                            is5gOnly -> "NR Locked"
-                            TelephonyBitmasks.isLteOnly(read.mask) -> "4G Only"
-                            else -> "Default"
+                            is5gOnly -> "5G Only"
+                            TelephonyBitmasks.isLteOnly(readMask) -> "4G Only"
+                            else -> "Normal"
                         }
-                        setTileSubtitle(tile, "$shortMode • $simLabel")
+                        setTileSubtitle(tile, "$shortMode • $subLabel")
                     } else {
                         tile.state = Tile.STATE_INACTIVE
                         tile.label = "Bandit 5G"
-                        setTileSubtitle(tile, simLabel)
+                        setTileSubtitle(tile, subLabel)
                     }
                 }
             }

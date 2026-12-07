@@ -1,36 +1,44 @@
-# Bandit
+<div align="center">
+  <img src="docs/bandit-logo.svg" alt="Bandit Logo" width="112" height="112" />
+  <h1>Bandit</h1>
+  <p><strong>Lock 5G in one tap from your Android Quick Settings — no root, no dialer codes.</strong></p>
 
-**Bandit** is a lightweight, open-source Android app (GPL-3.0) that adds a **Quick Settings Tile** to toggle **Force 5G (NR Only)** and restore your default/4G bands in a single tap—using **Shizuku** instead of root or manually dialing `*#*#4636#*#*`.
+  <p>
+    <a href="LICENSE"><img src="https://img.shields.io/badge/License-GPL--3.0-22d3ee?style=for-the-badge" alt="GPL-3.0 License" /></a>
+    <img src="https://img.shields.io/badge/Android-10%2B-34d399?style=for-the-badge&logo=android&logoColor=white" alt="Android 10+" />
+    <a href="https://shizuku.rikka.app/"><img src="https://img.shields.io/badge/Powered%20by-Shizuku-818cf8?style=for-the-badge" alt="Powered by Shizuku" /></a>
+    <a href="https://github.com/ObitoAbyss/Bandit/releases"><img src="https://img.shields.io/github/v/release/ObitoAbyss/Bandit?style=for-the-badge&color=38bdf8" alt="Latest Release" /></a>
+    <a href="https://github.com/ObitoAbyss/Bandit/releases"><img src="https://img.shields.io/github/downloads/ObitoAbyss/Bandit/total?style=for-the-badge&color=a78bfa" alt="Downloads" /></a>
+  </p>
+</div>
 
-Created by **obito.abyss**.
+---
 
-## Features
-- **1-Tap Force 5G (NR Only) Quick Settings Tile**: Lock your phone to 5G NR Only and tap again to restore your exact previously selected bands.
-- **Customizable Toggle Modes**:
-  - `Force 5G <-> Previous Bands` *(Default)*
-  - `Force 5G <-> 4G Only (LTE)`
-  - `Force 5G <-> Auto (5G/4G/3G/2G)`
-  - `3-Way Cycle (Previous/Auto -> 4G Only -> 5G Only)`
-- **Universal Multi-Tier Engine (Android 10 – Android 16+)**:
-  - Tier 1 (Android 12+): `ITelephony.setAllowedNetworkTypesForReason` + live readback verification.
-  - Tier 2 (Android 10–11 / legacy): `setAllowedNetworkTypes` & `setPreferredNetworkType` fallback.
-  - Tier 3 (OEM fallback): 1-tap launcher for Android's hidden `RadioInfo` menu.
-- **Dual-SIM Support**: Targets your active Mobile Data SIM by default, or pin SIM 1 / SIM 2 in-app.
-- **Zero Background Drain**: No persistent foreground service; the tile only runs when you pull down Quick Settings or tap it.
+### Why Bandit?
+Normally, forcing **5G Only** on Android means dialing `*#*#4636#*#*`, opening Phone Information, and digging through dropdowns every single time. **Bandit** puts a clean **Bandit 5G** tile right in your Quick Settings shade—tap once to lock 5G, and tap again to restore your exact previous network bands.
 
-## Setup
-1. Install and start [Shizuku](https://shizuku.rikka.app/) via Wireless Debugging (or root/Sui).
-2. Install **Bandit**, open it, and tap **Grant Shizuku Permission**.
-3. Tap **Add Quick Settings Tile** (Android 13+) or drag **Bandit 5G** into your Quick Settings panel manually.
-4. **Xiaomi / Poco (HyperOS / MIUI) Tips**:
-   - Enable **Developer Options -> USB debugging (Security settings)** if Shizuku encounters permission denials.
-   - Set **Battery Saver -> No restrictions** and enable **Autostart** for both **Shizuku** and **Bandit**.
+### Highlights
+- **1-Tap Quick Settings Tile**: Lock 5G or switch back to normal/4G straight from your notification shade.
+- **Smart Restore**: Remembers your previous network setting before forcing 5G and restores it when toggled off.
+- **Dual-SIM Friendly**: Follows your active Mobile Data SIM automatically, or lets you pin SIM 1 / SIM 2.
+- **Near-Zero Battery Impact**: Zero background services, zero wake locks, and zero polling.
+- **3 Selectable App Icons**: Switch between **Bandit Visor** (default), **Signal Lock**, and **5G Bolt** right inside the app.
+- **Built-In Debug Logs & In-App Updater**: View/copy live diagnostics and update directly from GitHub Releases with a changelog sheet.
 
-## GitHub Actions Workflows
-- **Unpack Uploaded Zip (`unpack-zip.yml`)**: Upload `Bandit.zip` to the repo root and run to validate, unpack, clean old `app/src`, preserve `.github` & `version.properties`, delete the ZIP, and commit.
-- **Verify Code (`verify-code.yml`)**: Fast Kotlin compile check (`compileDebugKotlin` + `testDebugUnitTest`) without waiting for APK packaging.
-- **Build & Release Bandit (`build-apk.yml`)**: Full release/debug APK builder with signing via GitHub Secrets, SHA-256 checksums, version bumping, artifact upload, and GitHub Release publishing.
-- **Rollback Last Unpack Commit (`rollback.yml`)**: Safely reverts the most recent unpack commit after typing `REVERT`.
+### Quick Setup
+1. Install and start **[Shizuku](https://shizuku.rikka.app/download/)** (via Wireless Debugging on Android 11+, or ADB/root).
+2. Install **Bandit**, open it, and tap **Grant Access** when Shizuku prompts.
+3. Tap **Add to Quick Settings** (or drag **Bandit 5G** into your Quick Settings panel manually).
 
-## License
-Licensed under the **GNU General Public License v3.0 (GPL-3.0)**. See [LICENSE](LICENSE).
+<details>
+<summary><strong>Xiaomi / Poco (HyperOS / MIUI) Tips</strong></summary>
+
+- In **Developer Options**, enable **Wireless Debugging** and **USB debugging (Security settings)**.
+- Set **Battery Saver → No restrictions** and enable **Autostart** for **Shizuku** so Android doesn't stop it in the background.
+- Note on Indian carriers: **Jio (5G SA)** supports both data and VoNR calls on 5G Only, whereas **Airtel (5G NSA)** needs Normal/Auto mode for calls and signal—just tap the Bandit tile off anytime to restore normal bands immediately.
+</details>
+
+### Credits & License
+- Built and maintained by **[obito.abyss](https://github.com/ObitoAbyss)**.
+- Powered by **[Shizuku](https://github.com/RikkaApps/Shizuku-API)** (RikkaApps) and **[AndroidHiddenApiBypass](https://github.com/LSPosed/AndroidHiddenApiBypass)** (LSPosed).
+- Released under the **[GNU General Public License v3.0](LICENSE)**.

@@ -1,0 +1,30 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path
+        android:pathData="M28,44 A29,29 0 0,1 80,44"
+        android:strokeColor="#22D3EE"
+        android:strokeAlpha="0.35"
+        android:strokeWidth="4"
+        android:strokeLineCap="round" />
+    <path
+        android:pathData="M36,49 A20,20 0 0,1 72,49"
+        android:strokeColor="#22D3EE"
+        android:strokeAlpha="0.65"
+        android:strokeWidth="4"
+        android:strokeLineCap="round" />
+    <path
+        android:pathData="M44,50 L44,44 A10,10 0 0,1 64,44 L64,50"
+        android:strokeColor="#E0F2FE"
+        android:strokeWidth="5"
+        android:strokeLineCap="round" />
+    <path
+        android:fillColor="#22D3EE"
+        android:pathData="M42,49 L66,49 C70.4,49 74,52.6 74,57 L74,72 C74,76.4 70.4,80 66,80 L42,80 C37.6,80 34,76.4 34,72 L34,57 C34,52.6 37.6,49 42,49 Z" />
+    <!-- Crisp keyhole / bolt inside padlock -->
+    <path
+        android:fillColor="#062028"
+        android:pathData="M56,56 L47,66 L53,66 L51,74 L61,63 L55,63 Z" />
+</vector>

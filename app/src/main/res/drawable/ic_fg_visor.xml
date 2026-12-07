@@ -1,0 +1,57 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Signal arcs above visor -->
+    <path
+        android:pathData="M34,36 A26,26 0 0,1 74,36"
+        android:strokeColor="#22D3EE"
+        android:strokeAlpha="0.38"
+        android:strokeWidth="3"
+        android:strokeLineCap="round" />
+    <path
+        android:pathData="M41,41 A17,17 0 0,1 67,41"
+        android:strokeColor="#818CF8"
+        android:strokeAlpha="0.65"
+        android:strokeWidth="3"
+        android:strokeLineCap="round" />
+    <!-- Sharp winged bandit visor -->
+    <path
+        android:fillColor="#111827"
+        android:strokeColor="#22D3EE"
+        android:strokeWidth="2.8"
+        android:strokeLineJoin="round"
+        android:pathData="M21,46 L38,41 L54,48 L70,41 L87,46 L82,63 C75,69 65,69 59,64 L54,59 L49,64 C43,69 33,69 26,63 Z" />
+    <!-- Top visor neon highlight -->
+    <path
+        android:pathData="M25,47.5 L38,43.5 L54,50 L70,43.5 L83,47.5"
+        android:strokeColor="#67E8F9"
+        android:strokeAlpha="0.55"
+        android:strokeWidth="1.4"
+        android:strokeLineCap="round" />
+    <!-- Expressive glowing narrowed eyes -->
+    <path
+        android:fillColor="#22D3EE"
+        android:pathData="M32,52 L47,55.5 L43.5,60.5 C38,61.5 33.5,58.5 32,52 Z" />
+    <path
+        android:fillColor="#22D3EE"
+        android:pathData="M76,52 L61,55.5 L64.5,60.5 C70,61.5 74.5,58.5 76,52 Z" />
+    <!-- Eye inner bright glints -->
+    <path
+        android:pathData="M35.5,54 L43.5,56"
+        android:strokeColor="#E0F2FE"
+        android:strokeWidth="1.5"
+        android:strokeLineCap="round" />
+    <path
+        android:pathData="M72.5,54 L64.5,56"
+        android:strokeColor="#E0F2FE"
+        android:strokeWidth="1.5"
+        android:strokeLineCap="round" />
+    <!-- Sly smirk energy arc -->
+    <path
+        android:pathData="M43,74 Q54,80 67,72"
+        android:strokeColor="#38BDF8"
+        android:strokeWidth="3.2"
+        android:strokeLineCap="round" />
+</vector>

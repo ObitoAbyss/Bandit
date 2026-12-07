@@ -2,9 +2,13 @@ package com.obitoabyss.bandit.ui
 
 import android.Manifest
 import android.app.StatusBarManager
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.ComponentName
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.drawable.Icon
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.service.quicksettings.TileService
@@ -14,11 +18,15 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -27,8 +35,10 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Info
@@ -42,16 +52,26 @@ import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -60,9 +80,12 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
@@ -72,6 +95,8 @@ import com.obitoabyss.bandit.BuildConfig
 import com.obitoabyss.bandit.R
 import com.obitoabyss.bandit.data.BanditPrefs
 import com.obitoabyss.bandit.data.ToggleMode
+import com.obitoabyss.bandit.logging.BanditLogger
+import com.obitoabyss.bandit.logging.LogEntry
 import com.obitoabyss.bandit.telephony.ReadResult
 import com.obitoabyss.bandit.telephony.ShizukuState
 import com.obitoabyss.bandit.telephony.ShizukuTelephonyController
@@ -79,11 +104,21 @@ import com.obitoabyss.bandit.telephony.SimInfo
 import com.obitoabyss.bandit.telephony.TelephonyBitmasks
 import com.obitoabyss.bandit.tile.NetworkModeTileService
 import com.obitoabyss.bandit.ui.theme.BanditTheme
+import com.obitoabyss.bandit.updater.GitHubUpdater
+import com.obitoabyss.bandit.updater.ReleaseInfo
+import com.obitoabyss.bandit.updater.UpdateCheckResult
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import rikka.shizuku.Shizuku
 
+private enum class BanditTab(val label: String) {
+    CONTROL("Control"),
+    LOGS("Logs"),
+    ABOUT("About")
+}
+
+@Immutable
 private data class RefreshSnapshot(
     val state: ShizukuState,
     val sims: List<SimInfo>,
@@ -97,29 +132,37 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         setContent {
             BanditTheme {
-                BanditScreen()
+                BanditRootScreen()
             }
         }
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun BanditScreen() {
+private fun BanditRootScreen() {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val scope = rememberCoroutineScope()
     val prefs = remember { BanditPrefs(context) }
 
+    var currentTab by remember { mutableStateOf(BanditTab.CONTROL) }
     var shizukuState by remember { mutableStateOf(ShizukuState.NOT_RUNNING) }
     var sims by remember { mutableStateOf<List<SimInfo>>(emptyList()) }
     var selectedSubId by remember { mutableIntStateOf(prefs.targetSubId) }
     var selectedMode by remember { mutableStateOf(prefs.toggleMode) }
     var currentMask by remember { mutableLongStateOf(-1L) }
     var activeSimLabel by remember { mutableStateOf("Active Data SIM") }
-    var statusMessage by remember { mutableStateOf(prefs.lastStatusNote) }
     var busy by remember { mutableStateOf(false) }
-    var showDeviceTips by remember { mutableStateOf(false) }
+
+    var activeIcon by remember { mutableStateOf(AppIconManager.getActiveIcon(context)) }
+    var checkOnLaunch by remember { mutableStateOf(prefs.checkUpdateOnLaunch) }
+    var checkingUpdate by remember { mutableStateOf(false) }
+    var availableRelease by remember { mutableStateOf<ReleaseInfo?>(null) }
+    var downloadingUpdate by remember { mutableStateOf(false) }
+    var downloadProgress by remember { mutableFloatStateOf(0f) }
+
+    val logEntries by BanditLogger.entries.collectAsState()
 
     fun refreshAll() {
         scope.launch {
@@ -140,17 +183,35 @@ private fun BanditScreen() {
                 }
                 RefreshSnapshot(state, activeSims, label, read)
             }
-
             shizukuState = snapshot.state
             sims = snapshot.sims
             activeSimLabel = snapshot.simLabel
-            if (snapshot.read != null) {
-                currentMask = if (snapshot.read.success) snapshot.read.mask else -1L
-                if (!snapshot.read.success && !snapshot.read.error.isNullOrBlank()) {
-                    statusMessage = "Read note: ${snapshot.read.error}"
+            currentMask = if (snapshot.read?.success == true) snapshot.read.mask else -1L
+        }
+    }
+
+    fun runUpdateCheck(manual: Boolean) {
+        if (checkingUpdate) return
+        checkingUpdate = true
+        scope.launch {
+            val result = withContext(Dispatchers.IO) {
+                GitHubUpdater.checkForUpdates()
+            }
+            checkingUpdate = false
+            when (result) {
+                is UpdateCheckResult.UpdateAvailable -> {
+                    availableRelease = result.release
                 }
-            } else {
-                currentMask = -1L
+                is UpdateCheckResult.UpToDate -> {
+                    if (manual) {
+                        Toast.makeText(context, "Bandit is up to date", Toast.LENGTH_SHORT).show()
+                    }
+                }
+                is UpdateCheckResult.Error -> {
+                    if (manual) {
+                        Toast.makeText(context, result.message, Toast.LENGTH_SHORT).show()
+                    }
+                }
             }
         }
     }
@@ -161,8 +222,14 @@ private fun BanditScreen() {
 
     DisposableEffect(lifecycleOwner) {
         val permListener = Shizuku.OnRequestPermissionResultListener { _, _ -> refreshAll() }
-        val binderReceived = Shizuku.OnBinderReceivedListener { refreshAll() }
-        val binderDead = Shizuku.OnBinderDeadListener { refreshAll() }
+        val binderReceived = Shizuku.OnBinderReceivedListener {
+            BanditLogger.log("SHIZUKU", "Binder connected")
+            refreshAll()
+        }
+        val binderDead = Shizuku.OnBinderDeadListener {
+            BanditLogger.log("SHIZUKU", "Binder disconnected", isError = true)
+            refreshAll()
+        }
         val lifecycleObserver = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
                 refreshAll()
@@ -180,49 +247,393 @@ private fun BanditScreen() {
         }
     }
 
+    // Check for updates ONLY when user opens the app (if enabled) — zero background jobs
     LaunchedEffect(Unit) {
         refreshAll()
+        if (checkOnLaunch) {
+            runUpdateCheck(manual = false)
+        }
     }
-
-    val is5gOnly = TelephonyBitmasks.isNrOnly(currentMask)
-    val hasPhonePermission = ContextCompat.checkSelfPermission(
-        context,
-        Manifest.permission.READ_PHONE_STATE
-    ) == PackageManager.PERMISSION_GRANTED
 
     Scaffold(
         topBar = {
             TopAppBar(
                 title = {
                     Row(verticalAlignment = Alignment.CenterVertically) {
+                        BanditIconPreview(icon = activeIcon, sizeDp = 28)
+                        Spacer(Modifier.width(10.dp))
                         Text("Bandit", fontWeight = FontWeight.Bold)
-                        Spacer(Modifier.width(8.dp))
-                        Text(
-                            text = "v${BuildConfig.VERSION_NAME}",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.primary
-                        )
                     }
                 },
                 actions = {
-                    IconButton(onClick = { refreshAll() }) {
-                        Icon(Icons.Rounded.Refresh, contentDescription = "Refresh status")
+                    if (currentTab == BanditTab.CONTROL) {
+                        IconButton(onClick = { refreshAll() }) {
+                            Icon(Icons.Rounded.Refresh, contentDescription = "Refresh")
+                        }
+                    }
+                }
+            )
+        },
+        bottomBar = {
+            NavigationBar {
+                NavigationBarItem(
+                    selected = currentTab == BanditTab.CONTROL,
+                    onClick = { currentTab = BanditTab.CONTROL },
+                    icon = {
+                        Icon(
+                            painter = painterResource(R.drawable.ic_cell_tower),
+                            contentDescription = null,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    },
+                    label = { Text(BanditTab.CONTROL.label) }
+                )
+                NavigationBarItem(
+                    selected = currentTab == BanditTab.LOGS,
+                    onClick = { currentTab = BanditTab.LOGS },
+                    icon = {
+                        Icon(
+                            painter = painterResource(R.drawable.ic_logs),
+                            contentDescription = null,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    },
+                    label = { Text(BanditTab.LOGS.label) }
+                )
+                NavigationBarItem(
+                    selected = currentTab == BanditTab.ABOUT,
+                    onClick = { currentTab = BanditTab.ABOUT },
+                    icon = {
+                        Icon(
+                            imageVector = Icons.Rounded.Info,
+                            contentDescription = null,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    },
+                    label = { Text(BanditTab.ABOUT.label) }
+                )
+            }
+        }
+    ) { innerPadding ->
+        when (currentTab) {
+            BanditTab.CONTROL -> ControlTab(
+                contentPadding = innerPadding,
+                shizukuState = shizukuState,
+                currentMask = currentMask,
+                activeSimLabel = activeSimLabel,
+                sims = sims,
+                selectedSubId = selectedSubId,
+                selectedMode = selectedMode,
+                busy = busy,
+                onToggle5G = {
+                    if (busy) return@ControlTab
+                    busy = true
+                    scope.launch {
+                        val res = withContext(Dispatchers.IO) {
+                            ShizukuTelephonyController.toggleNetworkMode(context, prefs, source = "App")
+                        }
+                        busy = false
+                        if (!res.success) {
+                            Toast.makeText(context, res.message, Toast.LENGTH_SHORT).show()
+                        }
+                        refreshAll()
+                    }
+                },
+                onShizukuAction = {
+                    when (shizukuState) {
+                        ShizukuState.NO_PERMISSION -> ShizukuTelephonyController.requestShizukuPermission()
+                        ShizukuState.NOT_RUNNING,
+                        ShizukuState.NOT_INSTALLED -> ShizukuTelephonyController.openShizukuApp(context)
+                        ShizukuState.READY -> Unit
+                    }
+                },
+                onSelectSim = { subId ->
+                    selectedSubId = subId
+                    prefs.targetSubId = subId
+                    refreshAll()
+                },
+                onRequestPhonePermission = {
+                    phonePermLauncher.launch(Manifest.permission.READ_PHONE_STATE)
+                },
+                onSelectMode = { mode ->
+                    selectedMode = mode
+                    prefs.toggleMode = mode
+                },
+                onResetNormal = {
+                    scope.launch {
+                        val res = withContext(Dispatchers.IO) {
+                            ShizukuTelephonyController.resetToAuto(context, prefs)
+                        }
+                        Toast.makeText(
+                            context,
+                            if (res.success) "Restored normal network" else res.message,
+                            Toast.LENGTH_SHORT
+                        ).show()
+                        refreshAll()
+                    }
+                }
+            )
+
+            BanditTab.LOGS -> LogsTab(
+                contentPadding = innerPadding,
+                entries = logEntries,
+                onCopyLogs = {
+                    val cm = context.getSystemService(ClipboardManager::class.java)
+                    cm?.setPrimaryClip(ClipData.newPlainText("Bandit Logs", BanditLogger.exportAsText()))
+                    Toast.makeText(context, "Copied logs", Toast.LENGTH_SHORT).show()
+                },
+                onClearLogs = {
+                    BanditLogger.clear()
+                    Toast.makeText(context, "Logs cleared", Toast.LENGTH_SHORT).show()
+                },
+                onOpenRadioInfo = {
+                    val ok = ShizukuTelephonyController.openRadioInfoFallback(context)
+                    if (!ok) {
+                        Toast.makeText(context, "Could not open RadioInfo", Toast.LENGTH_SHORT).show()
+                    }
+                }
+            )
+
+            BanditTab.ABOUT -> AboutTab(
+                contentPadding = innerPadding,
+                activeIcon = activeIcon,
+                checkOnLaunch = checkOnLaunch,
+                checkingUpdate = checkingUpdate,
+                onSelectIcon = { chosen ->
+                    if (chosen != activeIcon) {
+                        AppIconManager.setActiveIcon(context, chosen)
+                        activeIcon = chosen
+                        Toast.makeText(
+                            context,
+                            "Icon changed to ${chosen.label}. Launcher updates in a moment.",
+                            Toast.LENGTH_SHORT
+                        ).show()
+                    }
+                },
+                onToggleCheckOnLaunch = { enabled ->
+                    checkOnLaunch = enabled
+                    prefs.checkUpdateOnLaunch = enabled
+                },
+                onManualCheckUpdate = { runUpdateCheck(manual = true) },
+                onOpenUrl = { url ->
+                    runCatching {
+                        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
                     }
                 }
             )
         }
-    ) { innerPadding ->
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding)
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
+    }
+
+    // Changelog & In-App Update Bottom Sheet
+    val release = availableRelease
+    if (release != null) {
+        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        ModalBottomSheet(
+            onDismissRequest = {
+                if (!downloadingUpdate) availableRelease = null
+            },
+            sheetState = sheetState
         ) {
-            // 1. Hero Status & Primary Toggle Card
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column {
+                        Text(
+                            text = "Update Available",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.primary,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = release.title,
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(50),
+                        color = MaterialTheme.colorScheme.surfaceVariant
+                    ) {
+                        Text(
+                            text = GitHubUpdater.formatBytes(release.apkSizeBytes),
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                }
+
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = release.changelog,
+                        modifier = Modifier.padding(14.dp),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+
+                if (downloadingUpdate) {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            text = "Downloading APK... ${(downloadProgress * 100).toInt()}%",
+                            style = MaterialTheme.typography.labelMedium
+                        )
+                        LinearProgressIndicator(
+                            progress = { downloadProgress },
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    OutlinedButton(
+                        onClick = { availableRelease = null },
+                        enabled = !downloadingUpdate,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text("Later")
+                    }
+                    Button(
+                        onClick = {
+                            val apkUrl = release.apkUrl
+                            if (apkUrl == null) {
+                                runCatching {
+                                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(release.htmlUrl)))
+                                }
+                                availableRelease = null
+                            } else {
+                                downloadingUpdate = true
+                                downloadProgress = 0f
+                                scope.launch {
+                                    val res = withContext(Dispatchers.IO) {
+                                        GitHubUpdater.downloadAndInstallApk(context, apkUrl) { p ->
+                                            downloadProgress = p
+                                        }
+                                    }
+                                    downloadingUpdate = false
+                                    if (res.isFailure) {
+                                        Toast.makeText(
+                                            context,
+                                            "Download failed — opening GitHub Release",
+                                            Toast.LENGTH_SHORT
+                                        ).show()
+                                        runCatching {
+                                            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(release.htmlUrl)))
+                                        }
+                                    }
+                                    availableRelease = null
+                                }
+                            }
+                        },
+                        enabled = !downloadingUpdate,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(
+                            painter = painterResource(R.drawable.ic_download),
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(if (release.apkUrl != null) "Install" else "View")
+                    }
+                }
+                Spacer(Modifier.height(16.dp))
+            }
+        }
+    }
+}
+
+@Composable
+private fun BanditIconPreview(icon: BanditIcon, sizeDp: Int) {
+    Box(
+        modifier = Modifier
+            .size(sizeDp.dp)
+            .clip(RoundedCornerShape((sizeDp * 0.28f).dp))
+    ) {
+        Image(
+            painter = painterResource(icon.bgDrawable),
+            contentDescription = null,
+            modifier = Modifier.fillMaxSize()
+        )
+        Image(
+            painter = painterResource(icon.fgDrawable),
+            contentDescription = icon.label,
+            modifier = Modifier.fillMaxSize()
+        )
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ControlTab(
+    contentPadding: PaddingValues,
+    shizukuState: ShizukuState,
+    currentMask: Long,
+    activeSimLabel: String,
+    sims: List<SimInfo>,
+    selectedSubId: Int,
+    selectedMode: ToggleMode,
+    busy: Boolean,
+    onToggle5G: () -> Unit,
+    onShizukuAction: () -> Unit,
+    onSelectSim: (Int) -> Unit,
+    onRequestPhonePermission: () -> Unit,
+    onSelectMode: (ToggleMode) -> Unit,
+    onResetNormal: () -> Unit
+) {
+    val context = LocalContext.current
+    val is5gOnly = TelephonyBitmasks.isNrOnly(currentMask)
+    val is4gOnly = TelephonyBitmasks.isLteOnly(currentMask)
+    val hasPhonePerm = ContextCompat.checkSelfPermission(
+        context,
+        Manifest.permission.READ_PHONE_STATE
+    ) == PackageManager.PERMISSION_GRANTED
+
+    val friendlyTitle = when {
+        shizukuState != ShizukuState.READY -> "Start Shizuku to Begin"
+        is5gOnly -> "5G Locked"
+        is4gOnly -> "4G Only"
+        currentMask > 0L -> "Normal Network"
+        else -> "Ready"
+    }
+
+    val friendlySubtitle = when {
+        shizukuState != ShizukuState.READY -> "Bandit uses Shizuku to switch 5G without root"
+        is5gOnly -> "Forced 5G Only on $activeSimLabel"
+        is4gOnly -> "Forced 4G Only on $activeSimLabel"
+        else -> "Using $activeSimLabel"
+    }
+
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(
+            start = 16.dp,
+            end = 16.dp,
+            top = contentPadding.calculateTopPadding() + 10.dp,
+            bottom = contentPadding.calculateBottomPadding() + 18.dp
+        ),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        // 1. Clean Hero Toggle Card
+        item(key = "hero") {
             Card(
                 modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(24.dp),
                 colors = CardDefaults.cardColors(
                     containerColor = if (is5gOnly) {
                         MaterialTheme.colorScheme.primaryContainer
@@ -236,72 +647,56 @@ private fun BanditScreen() {
                         Icon(
                             painter = painterResource(R.drawable.ic_cell_tower),
                             contentDescription = null,
-                            modifier = Modifier.size(28.dp),
+                            modifier = Modifier.size(30.dp),
                             tint = MaterialTheme.colorScheme.primary
                         )
-                        Spacer(Modifier.width(10.dp))
+                        Spacer(Modifier.width(12.dp))
                         Column {
                             Text(
-                                text = if (currentMask > 0L) {
-                                    TelephonyBitmasks.describeMask(currentMask)
-                                } else {
-                                    "Waiting for Shizuku"
-                                },
+                                text = friendlyTitle,
                                 style = MaterialTheme.typography.titleLarge,
                                 fontWeight = FontWeight.Bold
                             )
                             Text(
-                                text = "Target: $activeSimLabel",
+                                text = friendlySubtitle,
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
                     }
 
-                    if (statusMessage.isNotBlank()) {
-                        Spacer(Modifier.height(10.dp))
-                        Text(
-                            text = statusMessage,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-
                     Spacer(Modifier.height(16.dp))
 
                     Button(
-                        onClick = {
-                            if (busy) return@Button
-                            busy = true
-                            scope.launch {
-                                val res = withContext(Dispatchers.IO) {
-                                    ShizukuTelephonyController.toggleNetworkMode(context, prefs)
-                                }
-                                statusMessage = res.message
-                                busy = false
-                                refreshAll()
-                            }
-                        },
+                        onClick = onToggle5G,
                         enabled = shizukuState == ShizukuState.READY && !busy,
+                        shape = RoundedCornerShape(16.dp),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Text(
                             text = when {
                                 busy -> "Switching..."
-                                is5gOnly -> "Disable Force 5G (Restore)"
-                                else -> "Enable Force 5G (NR Only)"
-                            }
+                                is5gOnly -> "Restore Normal Network"
+                                else -> "Turn On Force 5G"
+                            },
+                            modifier = Modifier.padding(vertical = 4.dp),
+                            fontWeight = FontWeight.SemiBold
                         )
                     }
                 }
             }
+        }
 
-            // 2. Shizuku Status Card
-            Card(modifier = Modifier.fillMaxWidth()) {
+        // 2. Clean Shizuku Strip
+        item(key = "shizuku") {
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(20.dp)
+            ) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(16.dp),
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
@@ -325,16 +720,16 @@ private fun BanditScreen() {
                         Spacer(Modifier.width(12.dp))
                         Column {
                             Text(
-                                text = "Shizuku Service",
+                                text = if (shizukuState == ShizukuState.READY) "Shizuku Ready" else "Shizuku Needed",
                                 style = MaterialTheme.typography.titleSmall,
                                 fontWeight = FontWeight.SemiBold
                             )
                             Text(
                                 text = when (shizukuState) {
-                                    ShizukuState.READY -> "Running & authorized"
-                                    ShizukuState.NO_PERMISSION -> "Running — tap Grant to authorize Bandit"
-                                    ShizukuState.NOT_RUNNING -> "Installed but stopped (start via Wireless Debugging)"
-                                    ShizukuState.NOT_INSTALLED -> "Not installed — required for rootless switching"
+                                    ShizukuState.READY -> "Connected and authorized"
+                                    ShizukuState.NO_PERMISSION -> "Tap Grant to allow Bandit"
+                                    ShizukuState.NOT_RUNNING -> "Open Shizuku and tap Start"
+                                    ShizukuState.NOT_INSTALLED -> "Install Shizuku to use rootless 5G lock"
                                 },
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -344,20 +739,11 @@ private fun BanditScreen() {
 
                     if (shizukuState != ShizukuState.READY) {
                         Spacer(Modifier.width(8.dp))
-                        FilledTonalButton(
-                            onClick = {
-                                when (shizukuState) {
-                                    ShizukuState.NO_PERMISSION -> ShizukuTelephonyController.requestShizukuPermission()
-                                    ShizukuState.NOT_RUNNING,
-                                    ShizukuState.NOT_INSTALLED -> ShizukuTelephonyController.openShizukuApp(context)
-                                    ShizukuState.READY -> Unit
-                                }
-                            }
-                        ) {
+                        FilledTonalButton(onClick = onShizukuAction) {
                             Text(
                                 text = when (shizukuState) {
                                     ShizukuState.NO_PERMISSION -> "Grant"
-                                    ShizukuState.NOT_RUNNING -> "Open"
+                                    ShizukuState.NOT_RUNNING -> "Start"
                                     ShizukuState.NOT_INSTALLED -> "Get"
                                     ShizukuState.READY -> "OK"
                                 }
@@ -366,50 +752,14 @@ private fun BanditScreen() {
                     }
                 }
             }
+        }
 
-            // 3. Toggle Mode Card
-            Card(modifier = Modifier.fillMaxWidth()) {
-                Column(modifier = Modifier.padding(16.dp)) {
-                    Text(
-                        text = "Quick Settings Tile Behavior",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                    Spacer(Modifier.height(6.dp))
-                    ToggleMode.entries.forEach { mode ->
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable {
-                                    selectedMode = mode
-                                    prefs.toggleMode = mode
-                                }
-                                .padding(vertical = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            RadioButton(
-                                selected = selectedMode == mode,
-                                onClick = {
-                                    selectedMode = mode
-                                    prefs.toggleMode = mode
-                                }
-                            )
-                            Spacer(Modifier.width(8.dp))
-                            Column {
-                                Text(mode.title, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
-                                Text(
-                                    mode.description,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-
-            // 4. Dual-SIM Target Selector Card
-            Card(modifier = Modifier.fillMaxWidth()) {
+        // 3. SIM Selector
+        item(key = "sim") {
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(20.dp)
+            ) {
                 Column(modifier = Modifier.padding(16.dp)) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -424,87 +774,444 @@ private fun BanditScreen() {
                             )
                             Spacer(Modifier.width(8.dp))
                             Text(
-                                text = "Target SIM",
-                                style = MaterialTheme.typography.titleMedium,
+                                text = "SIM Card",
+                                style = MaterialTheme.typography.titleSmall,
                                 fontWeight = FontWeight.SemiBold
                             )
                         }
-                        if (!hasPhonePermission) {
-                            FilledTonalButton(
-                                onClick = { phonePermLauncher.launch(Manifest.permission.READ_PHONE_STATE) }
-                            ) {
-                                Text("Show SIM Names")
+                        if (!hasPhonePerm) {
+                            FilledTonalButton(onClick = onRequestPhonePermission) {
+                                Text("Show Names")
                             }
                         }
                     }
-                    Spacer(Modifier.height(10.dp))
+                    Spacer(Modifier.height(8.dp))
                     FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
                         FilterChip(
                             selected = selectedSubId == BanditPrefs.TARGET_DEFAULT_DATA_SIM,
-                            onClick = {
-                                selectedSubId = BanditPrefs.TARGET_DEFAULT_DATA_SIM
-                                prefs.targetSubId = BanditPrefs.TARGET_DEFAULT_DATA_SIM
-                                refreshAll()
-                            },
+                            onClick = { onSelectSim(BanditPrefs.TARGET_DEFAULT_DATA_SIM) },
                             label = { Text("Auto (Data SIM)") }
                         )
                         sims.forEach { sim ->
                             FilterChip(
                                 selected = selectedSubId == sim.subId,
-                                onClick = {
-                                    selectedSubId = sim.subId
-                                    prefs.targetSubId = sim.subId
-                                    refreshAll()
-                                },
+                                onClick = { onSelectSim(sim.subId) },
                                 label = { Text(sim.shortLabel) }
                             )
                         }
                     }
                 }
             }
+        }
 
-            // 5. Quick Tools & Fallback Card
-            Card(modifier = Modifier.fillMaxWidth()) {
+        // 4. Quick Settings Tile Behavior
+        item(key = "mode") {
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(20.dp)
+            ) {
+                Column(modifier = Modifier.padding(16.dp)) {
+                    Text(
+                        text = "Quick Settings Tile Mode",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    ToggleMode.entries.forEach { mode ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .clickable { onSelectMode(mode) }
+                                .padding(vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            RadioButton(
+                                selected = selectedMode == mode,
+                                onClick = { onSelectMode(mode) }
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Column {
+                                Text(
+                                    text = mode.title,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.Medium
+                                )
+                                Text(
+                                    text = mode.description,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // 5. Quick Actions Row
+        item(key = "actions") {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    FilledTonalButton(
+                        onClick = {
+                            val sbm = context.getSystemService(StatusBarManager::class.java)
+                            sbm?.requestAddTileService(
+                                ComponentName(context, NetworkModeTileService::class.java),
+                                context.getString(R.string.tile_label),
+                                Icon.createWithResource(context, R.drawable.ic_tile_5g),
+                                context.mainExecutor
+                            ) { code ->
+                                val msg = when (code) {
+                                    StatusBarManager.TILE_ADD_REQUEST_RESULT_TILE_ADDED -> "Added to Quick Settings!"
+                                    StatusBarManager.TILE_ADD_REQUEST_RESULT_TILE_ALREADY_ADDED -> "Already in Quick Settings"
+                                    else -> "Not added"
+                                }
+                                Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                            }
+                        },
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(
+                            painter = painterResource(R.drawable.ic_add_tile),
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text("Add QS Tile")
+                    }
+                }
+
+                OutlinedButton(
+                    onClick = onResetNormal,
+                    enabled = shizukuState == ShizukuState.READY,
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Icon(
+                        painter = painterResource(R.drawable.ic_reset),
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text("Reset Normal")
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun LogsTab(
+    contentPadding: PaddingValues,
+    entries: List<LogEntry>,
+    onCopyLogs: () -> Unit,
+    onClearLogs: () -> Unit,
+    onOpenRadioInfo: () -> Unit
+) {
+    var filter by remember { mutableStateOf("ALL") }
+    val filtered = remember(entries, filter) {
+        when (filter) {
+            "ERRORS" -> entries.filter { it.isError }
+            "ALL" -> entries
+            else -> entries.filter { it.tag == filter }
+        }
+    }
+
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(
+            start = 16.dp,
+            end = 16.dp,
+            top = contentPadding.calculateTopPadding() + 10.dp,
+            bottom = contentPadding.calculateBottomPadding() + 18.dp
+        ),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        item(key = "log_controls") {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    listOf("ALL" to "All", "TELEPHONY" to "Telephony", "SHIZUKU" to "Shizuku", "ERRORS" to "Errors").forEach { (id, label) ->
+                        FilterChip(
+                            selected = filter == id,
+                            onClick = { filter = id },
+                            label = { Text(label) }
+                        )
+                    }
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    FilledTonalButton(onClick = onCopyLogs, modifier = Modifier.weight(1f)) {
+                        Text("Copy")
+                    }
+                    OutlinedButton(onClick = onClearLogs, modifier = Modifier.weight(1f)) {
+                        Text("Clear")
+                    }
+                    OutlinedButton(onClick = onOpenRadioInfo, modifier = Modifier.weight(1f)) {
+                        Text("RadioInfo")
+                    }
+                }
+            }
+        }
+
+        if (filtered.isEmpty()) {
+            item(key = "empty_logs") {
+                Card(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp)) {
+                    Text(
+                        text = "No log entries yet. Toggle 5G or pull down the Quick Settings tile to record diagnostics.",
+                        modifier = Modifier.padding(20.dp),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center
+                    )
+                }
+            }
+        } else {
+            items(items = filtered, key = { it.id }) { entry ->
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(14.dp)
+                ) {
+                    Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text(
+                                text = entry.time,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontFamily = FontFamily.Monospace,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Text(
+                                text = "[${entry.tag}]",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontFamily = FontFamily.Monospace,
+                                fontWeight = FontWeight.Bold,
+                                color = if (entry.isError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary
+                            )
+                        }
+                        Spacer(Modifier.height(2.dp))
+                        Text(
+                            text = entry.message,
+                            style = MaterialTheme.typography.bodySmall,
+                            fontFamily = FontFamily.Monospace
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AboutTab(
+    contentPadding: PaddingValues,
+    activeIcon: BanditIcon,
+    checkOnLaunch: Boolean,
+    checkingUpdate: Boolean,
+    onSelectIcon: (BanditIcon) -> Unit,
+    onToggleCheckOnLaunch: (Boolean) -> Unit,
+    onManualCheckUpdate: () -> Unit,
+    onOpenUrl: (String) -> Unit
+) {
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(
+            start = 16.dp,
+            end = 16.dp,
+            top = contentPadding.calculateTopPadding() + 10.dp,
+            bottom = contentPadding.calculateBottomPadding() + 18.dp
+        ),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        // 1. App Header Card
+        item(key = "app_header") {
+            Card(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(24.dp)) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(20.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    BanditIconPreview(icon = activeIcon, sizeDp = 64)
+                    Spacer(Modifier.height(10.dp))
+                    Text("Bandit", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                    Text(
+                        text = "1-Tap 5G Quick Settings Toggle",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Surface(
+                            shape = RoundedCornerShape(50),
+                            color = MaterialTheme.colorScheme.primaryContainer
+                        ) {
+                            Text(
+                                text = "v${BuildConfig.VERSION_NAME}",
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer
+                            )
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(50),
+                            color = MaterialTheme.colorScheme.surfaceVariant
+                        ) {
+                            Text(
+                                text = "GPL-3.0",
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // 2. App Icon Switcher (Visor, Signal Lock, 5G Bolt)
+        item(key = "icon_switcher") {
+            Card(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(20.dp)) {
+                Column(modifier = Modifier.padding(16.dp)) {
+                    Text(
+                        text = "App Icon",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        BanditIcon.entries.forEach { icon ->
+                            val selected = icon == activeIcon
+                            Column(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .border(
+                                        width = if (selected) 2.dp else 1.dp,
+                                        color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
+                                        shape = RoundedCornerShape(16.dp)
+                                    )
+                                    .clickable { onSelectIcon(icon) }
+                                    .padding(vertical = 12.dp, horizontal = 6.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally
+                            ) {
+                                BanditIconPreview(icon = icon, sizeDp = 44)
+                                Spacer(Modifier.height(6.dp))
+                                Text(
+                                    text = icon.label,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                    textAlign = TextAlign.Center
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // 3. In-App Updater Card
+        item(key = "updater") {
+            Card(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(20.dp)) {
                 Column(
                     modifier = Modifier.padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Updates",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Text(
+                                text = "Checks GitHub Releases directly",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        FilledTonalButton(
+                            onClick = onManualCheckUpdate,
+                            enabled = !checkingUpdate
+                        ) {
+                            Text(if (checkingUpdate) "Checking..." else "Check Now")
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Check when opening app",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Switch(
+                            checked = checkOnLaunch,
+                            onCheckedChange = onToggleCheckOnLaunch
+                        )
+                    }
+                }
+            }
+        }
+
+        // 4. Developer Section
+        item(key = "developer") {
+            Card(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(20.dp)) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
                     Text(
-                        text = "Quick Tools",
-                        style = MaterialTheme.typography.titleMedium,
+                        text = "Developer",
+                        style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.SemiBold
                     )
-
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                        FilledTonalButton(
-                            onClick = {
-                                val sbm = context.getSystemService(StatusBarManager::class.java)
-                                sbm?.requestAddTileService(
-                                    ComponentName(context, NetworkModeTileService::class.java),
-                                    context.getString(R.string.tile_label),
-                                    Icon.createWithResource(context, R.drawable.ic_tile_5g),
-                                    context.mainExecutor
-                                ) { resultCode ->
-                                    val msg = when (resultCode) {
-                                        StatusBarManager.TILE_ADD_REQUEST_RESULT_TILE_ADDED -> "Bandit tile added!"
-                                        StatusBarManager.TILE_ADD_REQUEST_RESULT_TILE_ALREADY_ADDED -> "Bandit tile is already in Quick Settings."
-                                        else -> "Tile not added."
-                                    }
-                                    Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
-                                }
-                            },
-                            modifier = Modifier.fillMaxWidth()
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Surface(
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.primaryContainer,
+                            modifier = Modifier.size(44.dp)
                         ) {
-                            Icon(
-                                painter = painterResource(R.drawable.ic_add_tile),
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp)
+                            Box(contentAlignment = Alignment.Center) {
+                                Text(
+                                    text = "OA",
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer
+                                )
+                            }
+                        }
+                        Spacer(Modifier.width(12.dp))
+                        Column {
+                            Text(
+                                text = "obito.abyss",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold
                             )
-                            Spacer(Modifier.width(8.dp))
-                            Text("Add Quick Settings Tile")
+                            Text(
+                                text = "Creator & Maintainer • Open Source",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
                         }
                     }
 
@@ -513,78 +1220,41 @@ private fun BanditScreen() {
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         OutlinedButton(
-                            onClick = {
-                                scope.launch {
-                                    val res = withContext(Dispatchers.IO) {
-                                        ShizukuTelephonyController.resetToAuto(context, prefs)
-                                    }
-                                    statusMessage = res.message
-                                    refreshAll()
-                                }
-                            },
-                            enabled = shizukuState == ShizukuState.READY,
+                            onClick = { onOpenUrl(GitHubUpdater.REPO_URL) },
                             modifier = Modifier.weight(1f)
                         ) {
-                            Icon(
-                                painter = painterResource(R.drawable.ic_reset),
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Spacer(Modifier.width(6.dp))
-                            Text("Reset Auto")
+                            Text("GitHub Repo")
                         }
-
                         OutlinedButton(
-                            onClick = {
-                                val ok = ShizukuTelephonyController.openRadioInfoFallback(context)
-                                if (!ok) {
-                                    Toast.makeText(context, "Could not open RadioInfo", Toast.LENGTH_SHORT).show()
-                                }
-                            },
+                            onClick = { onOpenUrl(GitHubUpdater.ISSUES_URL) },
                             modifier = Modifier.weight(1f)
                         ) {
-                            Icon(
-                                painter = painterResource(R.drawable.ic_radio),
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Spacer(Modifier.width(6.dp))
-                            Text("RadioInfo")
+                            Text("Report Issue")
                         }
                     }
                 }
             }
+        }
 
-            // 6. Universal / HyperOS Setup Tips Card
-            Card(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable { showDeviceTips = !showDeviceTips }
-            ) {
-                Column(modifier = Modifier.padding(16.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Rounded.Info, contentDescription = null, modifier = Modifier.size(20.dp))
-                        Spacer(Modifier.width(8.dp))
-                        Text(
-                            text = if (showDeviceTips) "Device Setup Tips (Tap to hide)" else "Device Setup Tips (Poco / HyperOS / Universal)",
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                    }
-                    if (showDeviceTips) {
-                        Spacer(Modifier.height(10.dp))
-                        Text(
-                            text = "• Poco / Xiaomi (HyperOS): In Developer Options, enable Wireless Debugging AND 'USB debugging (Security settings)'. Set Battery Saver to 'No restrictions' and turn on Autostart for Shizuku and Bandit.\n" +
-                                "• After a reboot: Restart Shizuku once via Wireless Debugging (no re-pairing needed).\n" +
-                                "• 5G SA vs NSA: On 5G SA networks (e.g., Jio), NR Only keeps data + VoNR calls active. On 5G NSA networks (e.g., Airtel), NR Only can drop signal/calls—toggle Bandit OFF to restore your default bands immediately.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
+        // 5. Credits Card
+        item(key = "credits") {
+            Card(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(20.dp)) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(
+                        text = "Open-Source Credits",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Text(
+                        text = "• Shizuku API by RikkaApps (MIT)\n• AndroidHiddenApiBypass by LSPosed (Apache 2.0)",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 }
             }
-
-            Spacer(Modifier.height(16.dp))
         }
     }
 }
