@@ -57,6 +57,15 @@ object TelephonyBitmasks {
         return hasLte && !hasOther
     }
 
+    fun isNrLteOnly(mask: Long): Boolean {
+        if (mask <= 0L) return false
+        val cellularMask = mask and BIT_IWLAN.inv()
+        val hasNr = (cellularMask and BIT_NR) != 0L
+        val hasLte = (cellularMask and MASK_LTE) != 0L
+        val hasOther = (cellularMask and MASK_NR_LTE.inv()) != 0L
+        return hasNr && hasLte && !hasOther
+    }
+
     fun describeMask(mask: Long): String {
         if (mask <= 0L) return "Unknown"
         if (isNrOnly(mask)) return "5G Only (NR)"

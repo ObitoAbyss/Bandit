@@ -2,6 +2,18 @@ package com.obitoabyss.bandit.data
 
 import android.content.Context
 
+enum class AppThemeMode(val id: String, val label: String) {
+    SYSTEM("system", "System"),
+    LIGHT("light", "Light"),
+    DARK("dark", "Dark"),
+    AMOLED("amoled", "AMOLED");
+
+    companion object {
+        fun fromId(id: String?): AppThemeMode =
+            entries.firstOrNull { it.id == id } ?: SYSTEM
+    }
+}
+
 enum class ToggleMode(
     val id: String,
     val title: String,
@@ -10,17 +22,22 @@ enum class ToggleMode(
     FORCE_5G_TO_PREVIOUS(
         id = "force_5g_previous",
         title = "Force 5G ↔ Normal",
-        description = "Lock 5G on first tap; restore your exact previous network on second tap."
+        description = "Lock 5G Only on tap; restore your exact previous network on tap off."
     ),
     FORCE_5G_TO_4G_ONLY(
         id = "force_5g_4g_only",
         title = "Force 5G ↔ 4G Only",
         description = "Switch directly between 5G Only and 4G Only."
     ),
-    FORCE_5G_TO_AUTO(
-        id = "force_5g_auto",
-        title = "Force 5G ↔ Auto (All)",
-        description = "Switch between 5G Only and full 5G/4G/3G/2G Auto."
+    NR_LTE_TO_PREVIOUS(
+        id = "nr_lte_previous",
+        title = "5G + 4G Only ↔ Normal",
+        description = "Block 2G/3G drops while keeping 5G & 4G active (great for 5G NSA)."
+    ),
+    FORCE_4G_TO_PREVIOUS(
+        id = "force_4g_previous",
+        title = "4G Only ↔ Normal",
+        description = "Lock 4G LTE Only to save battery in weak 5G areas; tap off to restore."
     ),
     CYCLE_THREE_WAY(
         id = "cycle_three_way",
@@ -36,6 +53,12 @@ enum class ToggleMode(
 
 class BanditPrefs(context: Context) {
     private val prefs = context.getSharedPreferences("bandit_prefs", Context.MODE_PRIVATE)
+
+    var themeMode: AppThemeMode
+        get() = AppThemeMode.fromId(prefs.getString(KEY_THEME_MODE, AppThemeMode.SYSTEM.id))
+        set(value) {
+            prefs.edit().putString(KEY_THEME_MODE, value.id).apply()
+        }
 
     var toggleMode: ToggleMode
         get() = ToggleMode.fromId(prefs.getString(KEY_TOGGLE_MODE, ToggleMode.FORCE_5G_TO_PREVIOUS.id))
@@ -67,6 +90,7 @@ class BanditPrefs(context: Context) {
 
     companion object {
         const val TARGET_DEFAULT_DATA_SIM = -1
+        private const val KEY_THEME_MODE = "theme_mode"
         private const val KEY_TOGGLE_MODE = "toggle_mode"
         private const val KEY_TARGET_SUB_ID = "target_sub_id"
         private const val KEY_PREV_MASK_PREFIX = "prev_mask_"

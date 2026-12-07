@@ -345,13 +345,20 @@ object ShizukuTelephonyController {
         val currentMask = if (currentRead.success) currentRead.mask else -1L
         val currentlyNrOnly = TelephonyBitmasks.isNrOnly(currentMask)
         val currentlyLteOnly = TelephonyBitmasks.isLteOnly(currentMask)
+        val currentlyNrLteOnly = TelephonyBitmasks.isNrLteOnly(currentMask)
+        val isLockedMode = currentlyNrOnly || currentlyLteOnly || currentlyNrLteOnly
 
-        if (currentMask > 0L && !currentlyNrOnly) {
+        if (currentMask > 0L && !isLockedMode) {
             prefs.savePreviousMask(subId, currentMask)
         }
 
         val savedPrevious = prefs.getSavedPreviousMask(subId)
-            .takeIf { it > 0L && !TelephonyBitmasks.isNrOnly(it) }
+            .takeIf {
+                it > 0L &&
+                    !TelephonyBitmasks.isNrOnly(it) &&
+                    !TelephonyBitmasks.isLteOnly(it) &&
+                    !TelephonyBitmasks.isNrLteOnly(it)
+            }
             ?: TelephonyBitmasks.MASK_AUTO_ALL
 
         val targetMask = when (prefs.toggleMode) {
@@ -361,8 +368,11 @@ object ShizukuTelephonyController {
             ToggleMode.FORCE_5G_TO_4G_ONLY -> {
                 if (currentlyNrOnly) TelephonyBitmasks.MASK_LTE_ONLY else TelephonyBitmasks.MASK_NR_ONLY
             }
-            ToggleMode.FORCE_5G_TO_AUTO -> {
-                if (currentlyNrOnly) TelephonyBitmasks.MASK_AUTO_ALL else TelephonyBitmasks.MASK_NR_ONLY
+            ToggleMode.NR_LTE_TO_PREVIOUS -> {
+                if (currentlyNrLteOnly) savedPrevious else TelephonyBitmasks.MASK_NR_LTE
+            }
+            ToggleMode.FORCE_4G_TO_PREVIOUS -> {
+                if (currentlyLteOnly) savedPrevious else TelephonyBitmasks.MASK_LTE_ONLY
             }
             ToggleMode.CYCLE_THREE_WAY -> {
                 when {

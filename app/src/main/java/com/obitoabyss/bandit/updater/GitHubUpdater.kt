@@ -2,6 +2,8 @@ package com.obitoabyss.bandit.updater
 
 import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import androidx.compose.runtime.Immutable
 import androidx.core.content.FileProvider
 import com.obitoabyss.bandit.BuildConfig
@@ -171,4 +173,37 @@ object GitHubUpdater {
         val mb = bytes / (1024.0 * 1024.0)
         return String.format(java.util.Locale.US, "%.1f MB", mb)
     }
+
+    private const val AVATAR_URL = "https://github.com/$REPO_OWNER.png?size=160"
+    private const val AVATAR_CACHE_MS = 7L * 24L * 60L * 60L * 1000L
+
+    fun loadDeveloperAvatar(context: Context): Bitmap? {
+        val cacheFile = File(context.cacheDir, "obito_avatar.png")
+        val now = System.currentTimeMillis()
+        if (cacheFile.exists() && (now - cacheFile.lastModified()) < AVATAR_CACHE_MS) {
+            BitmapFactory.decodeFile(cacheFile.absolutePath)?.let { return it }
+        }
+        val fetched = runCatching {
+            val conn = (URL(AVATAR_URL).openConnection() as HttpURLConnection).apply {
+                instanceFollowRedirects = true
+                connectTimeout = 6000
+                readTimeout = 6000
+                setRequestProperty("User-Agent", "Bandit-Android/${BuildConfig.VERSION_NAME}")
+            }
+            if (conn.responseCode in 200..299) {
+                val bytes = conn.inputStream.use { it.readBytes() }
+                conn.disconnect()
+                val bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+                if (bmp != null) {
+                    runCatching { cacheFile.writeBytes(bytes) }
+                }
+                bmp
+            } else {
+                conn.disconnect()
+                null
+            }
+        }.getOrNull()
+        return fetched ?: if (cacheFile.exists()) BitmapFactory.decodeFile(cacheFile.absolutePath) else null
+    }
+
 }

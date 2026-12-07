@@ -24,8 +24,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -36,6 +34,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -81,6 +80,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontFamily
@@ -93,6 +95,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.obitoabyss.bandit.BuildConfig
 import com.obitoabyss.bandit.R
+import com.obitoabyss.bandit.data.AppThemeMode
 import com.obitoabyss.bandit.data.BanditPrefs
 import com.obitoabyss.bandit.data.ToggleMode
 import com.obitoabyss.bandit.logging.BanditLogger
@@ -123,6 +126,7 @@ private data class RefreshSnapshot(
     val state: ShizukuState,
     val sims: List<SimInfo>,
     val simLabel: String,
+    val hasPhonePerm: Boolean,
     val read: ReadResult?
 )
 
@@ -131,8 +135,18 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         setContent {
-            BanditTheme {
-                BanditRootScreen()
+            val prefs = remember { BanditPrefs(this) }
+            var themeMode by remember { mutableStateOf(prefs.themeMode) }
+
+            BanditTheme(themeMode = themeMode) {
+                BanditRootScreen(
+                    prefs = prefs,
+                    themeMode = themeMode,
+                    onChangeTheme = { chosen ->
+                        themeMode = chosen
+                        prefs.themeMode = chosen
+                    }
+                )
             }
         }
     }
@@ -140,15 +154,19 @@ class MainActivity : ComponentActivity() {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun BanditRootScreen() {
+private fun BanditRootScreen(
+    prefs: BanditPrefs,
+    themeMode: AppThemeMode,
+    onChangeTheme: (AppThemeMode) -> Unit
+) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val scope = rememberCoroutineScope()
-    val prefs = remember { BanditPrefs(context) }
 
     var currentTab by remember { mutableStateOf(BanditTab.CONTROL) }
     var shizukuState by remember { mutableStateOf(ShizukuState.NOT_RUNNING) }
     var sims by remember { mutableStateOf<List<SimInfo>>(emptyList()) }
+    var hasPhonePerm by remember { mutableStateOf(false) }
     var selectedSubId by remember { mutableIntStateOf(prefs.targetSubId) }
     var selectedMode by remember { mutableStateOf(prefs.toggleMode) }
     var currentMask by remember { mutableLongStateOf(-1L) }
@@ -156,6 +174,7 @@ private fun BanditRootScreen() {
     var busy by remember { mutableStateOf(false) }
 
     var activeIcon by remember { mutableStateOf(AppIconManager.getActiveIcon(context)) }
+    var devAvatar by remember { mutableStateOf<ImageBitmap?>(null) }
     var checkOnLaunch by remember { mutableStateOf(prefs.checkUpdateOnLaunch) }
     var checkingUpdate by remember { mutableStateOf(false) }
     var availableRelease by remember { mutableStateOf<ReleaseInfo?>(null) }
@@ -164,52 +183,57 @@ private fun BanditRootScreen() {
 
     val logEntries by BanditLogger.entries.collectAsState()
 
-    fun refreshAll() {
-        scope.launch {
-            val snapshot = withContext(Dispatchers.IO) {
-                val state = ShizukuTelephonyController.getShizukuState(context)
-                val activeSims = ShizukuTelephonyController.getActiveSims(context)
-                val (subId, label) = ShizukuTelephonyController.resolveTargetSubIdFromList(activeSims, prefs)
-                val read = if (state == ShizukuState.READY) {
-                    ShizukuTelephonyController.readCurrentNetworkMask(subId)
-                } else {
-                    null
-                }
-                runCatching {
-                    TileService.requestListeningState(
+    val refreshAll = remember(context, prefs) {
+        {
+            scope.launch {
+                val snapshot = withContext(Dispatchers.IO) {
+                    val state = ShizukuTelephonyController.getShizukuState(context)
+                    val phonePerm = ContextCompat.checkSelfPermission(
                         context,
-                        ComponentName(context, NetworkModeTileService::class.java)
-                    )
+                        Manifest.permission.READ_PHONE_STATE
+                    ) == PackageManager.PERMISSION_GRANTED
+                    val activeSims = ShizukuTelephonyController.getActiveSims(context)
+                    val (subId, label) = ShizukuTelephonyController.resolveTargetSubIdFromList(activeSims, prefs)
+                    val read = if (state == ShizukuState.READY) {
+                        ShizukuTelephonyController.readCurrentNetworkMask(subId)
+                    } else {
+                        null
+                    }
+                    runCatching {
+                        TileService.requestListeningState(
+                            context,
+                            ComponentName(context, NetworkModeTileService::class.java)
+                        )
+                    }
+                    RefreshSnapshot(state, activeSims, label, phonePerm, read)
                 }
-                RefreshSnapshot(state, activeSims, label, read)
+                shizukuState = snapshot.state
+                sims = snapshot.sims
+                hasPhonePerm = snapshot.hasPhonePerm
+                activeSimLabel = snapshot.simLabel
+                currentMask = if (snapshot.read?.success == true) snapshot.read.mask else -1L
             }
-            shizukuState = snapshot.state
-            sims = snapshot.sims
-            activeSimLabel = snapshot.simLabel
-            currentMask = if (snapshot.read?.success == true) snapshot.read.mask else -1L
+            Unit
         }
     }
 
-    fun runUpdateCheck(manual: Boolean) {
-        if (checkingUpdate) return
-        checkingUpdate = true
-        scope.launch {
-            val result = withContext(Dispatchers.IO) {
-                GitHubUpdater.checkForUpdates()
-            }
-            checkingUpdate = false
-            when (result) {
-                is UpdateCheckResult.UpdateAvailable -> {
-                    availableRelease = result.release
-                }
-                is UpdateCheckResult.UpToDate -> {
-                    if (manual) {
-                        Toast.makeText(context, "Bandit is up to date", Toast.LENGTH_SHORT).show()
+    val runUpdateCheck = remember(context) {
+        { manual: Boolean ->
+            if (!checkingUpdate) {
+                checkingUpdate = true
+                scope.launch {
+                    val result = withContext(Dispatchers.IO) {
+                        GitHubUpdater.checkForUpdates()
                     }
-                }
-                is UpdateCheckResult.Error -> {
-                    if (manual) {
-                        Toast.makeText(context, result.message, Toast.LENGTH_SHORT).show()
+                    checkingUpdate = false
+                    when (result) {
+                        is UpdateCheckResult.UpdateAvailable -> availableRelease = result.release
+                        is UpdateCheckResult.UpToDate -> if (manual) {
+                            Toast.makeText(context, "Bandit is up to date", Toast.LENGTH_SHORT).show()
+                        }
+                        is UpdateCheckResult.Error -> if (manual) {
+                            Toast.makeText(context, result.message, Toast.LENGTH_SHORT).show()
+                        }
                     }
                 }
             }
@@ -247,11 +271,16 @@ private fun BanditRootScreen() {
         }
     }
 
-    // Check for updates ONLY when user opens the app (if enabled) — zero background jobs
     LaunchedEffect(Unit) {
         refreshAll()
+        launch(Dispatchers.IO) {
+            val bmp = GitHubUpdater.loadDeveloperAvatar(context)?.asImageBitmap()
+            if (bmp != null) {
+                withContext(Dispatchers.Main) { devAvatar = bmp }
+            }
+        }
         if (checkOnLaunch) {
-            runUpdateCheck(manual = false)
+            runUpdateCheck(false)
         }
     }
 
@@ -267,7 +296,7 @@ private fun BanditRootScreen() {
                 },
                 actions = {
                     if (currentTab == BanditTab.CONTROL) {
-                        IconButton(onClick = { refreshAll() }) {
+                        IconButton(onClick = refreshAll) {
                             Icon(Icons.Rounded.Refresh, contentDescription = "Refresh")
                         }
                     }
@@ -322,10 +351,11 @@ private fun BanditRootScreen() {
                 currentMask = currentMask,
                 activeSimLabel = activeSimLabel,
                 sims = sims,
+                hasPhonePerm = hasPhonePerm,
                 selectedSubId = selectedSubId,
                 selectedMode = selectedMode,
                 busy = busy,
-                onToggle5G = {
+                onToggle = {
                     if (busy) return@ControlTab
                     busy = true
                     scope.launch {
@@ -397,6 +427,8 @@ private fun BanditRootScreen() {
             BanditTab.ABOUT -> AboutTab(
                 contentPadding = innerPadding,
                 activeIcon = activeIcon,
+                themeMode = themeMode,
+                devAvatar = devAvatar,
                 checkOnLaunch = checkOnLaunch,
                 checkingUpdate = checkingUpdate,
                 onSelectIcon = { chosen ->
@@ -410,11 +442,12 @@ private fun BanditRootScreen() {
                         ).show()
                     }
                 },
+                onChangeTheme = onChangeTheme,
                 onToggleCheckOnLaunch = { enabled ->
                     checkOnLaunch = enabled
                     prefs.checkUpdateOnLaunch = enabled
                 },
-                onManualCheckUpdate = { runUpdateCheck(manual = true) },
+                onManualCheckUpdate = { runUpdateCheck(true) },
                 onOpenUrl = { url ->
                     runCatching {
                         context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
@@ -424,14 +457,11 @@ private fun BanditRootScreen() {
         }
     }
 
-    // Changelog & In-App Update Bottom Sheet
     val release = availableRelease
     if (release != null) {
         val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
         ModalBottomSheet(
-            onDismissRequest = {
-                if (!downloadingUpdate) availableRelease = null
-            },
+            onDismissRequest = { if (!downloadingUpdate) availableRelease = null },
             sheetState = sheetState
         ) {
             Column(
@@ -578,7 +608,6 @@ private fun BanditIconPreview(icon: BanditIcon, sizeDp: Int) {
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ControlTab(
     contentPadding: PaddingValues,
@@ -586,10 +615,11 @@ private fun ControlTab(
     currentMask: Long,
     activeSimLabel: String,
     sims: List<SimInfo>,
+    hasPhonePerm: Boolean,
     selectedSubId: Int,
     selectedMode: ToggleMode,
     busy: Boolean,
-    onToggle5G: () -> Unit,
+    onToggle: () -> Unit,
     onShizukuAction: () -> Unit,
     onSelectSim: (Int) -> Unit,
     onRequestPhonePermission: () -> Unit,
@@ -599,14 +629,18 @@ private fun ControlTab(
     val context = LocalContext.current
     val is5gOnly = TelephonyBitmasks.isNrOnly(currentMask)
     val is4gOnly = TelephonyBitmasks.isLteOnly(currentMask)
-    val hasPhonePerm = ContextCompat.checkSelfPermission(
-        context,
-        Manifest.permission.READ_PHONE_STATE
-    ) == PackageManager.PERMISSION_GRANTED
+    val isNrLte = TelephonyBitmasks.isNrLteOnly(currentMask)
+
+    val isLockedForCurrentMode = when (selectedMode) {
+        ToggleMode.NR_LTE_TO_PREVIOUS -> isNrLte
+        ToggleMode.FORCE_4G_TO_PREVIOUS -> is4gOnly
+        else -> is5gOnly
+    }
 
     val friendlyTitle = when {
         shizukuState != ShizukuState.READY -> "Start Shizuku to Begin"
         is5gOnly -> "5G Locked"
+        isNrLte -> "5G + 4G Only"
         is4gOnly -> "4G Only"
         currentMask > 0L -> "Normal Network"
         else -> "Ready"
@@ -615,8 +649,22 @@ private fun ControlTab(
     val friendlySubtitle = when {
         shizukuState != ShizukuState.READY -> "Bandit uses Shizuku to switch 5G without root"
         is5gOnly -> "Forced 5G Only on $activeSimLabel"
+        isNrLte -> "2G & 3G blocked on $activeSimLabel"
         is4gOnly -> "Forced 4G Only on $activeSimLabel"
         else -> "Using $activeSimLabel"
+    }
+
+    val primaryButtonText = when {
+        busy -> "Switching..."
+        selectedMode == ToggleMode.FORCE_5G_TO_4G_ONLY -> if (is5gOnly) "Switch to 4G Only" else "Switch to Force 5G"
+        selectedMode == ToggleMode.NR_LTE_TO_PREVIOUS -> if (isNrLte) "Restore Normal Network" else "Turn On 5G + 4G Only"
+        selectedMode == ToggleMode.FORCE_4G_TO_PREVIOUS -> if (is4gOnly) "Restore Normal Network" else "Turn On 4G Only"
+        selectedMode == ToggleMode.CYCLE_THREE_WAY -> when {
+            is5gOnly -> "Next: Normal Network"
+            is4gOnly -> "Next: Force 5G"
+            else -> "Next: 4G Only"
+        }
+        else -> if (is5gOnly) "Restore Normal Network" else "Turn On Force 5G"
     }
 
     LazyColumn(
@@ -629,13 +677,12 @@ private fun ControlTab(
         ),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        // 1. Clean Hero Toggle Card
         item(key = "hero") {
             Card(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(24.dp),
                 colors = CardDefaults.cardColors(
-                    containerColor = if (is5gOnly) {
+                    containerColor = if (isLockedForCurrentMode || is5gOnly) {
                         MaterialTheme.colorScheme.primaryContainer
                     } else {
                         MaterialTheme.colorScheme.surfaceVariant
@@ -668,17 +715,13 @@ private fun ControlTab(
                     Spacer(Modifier.height(16.dp))
 
                     Button(
-                        onClick = onToggle5G,
+                        onClick = onToggle,
                         enabled = shizukuState == ShizukuState.READY && !busy,
                         shape = RoundedCornerShape(16.dp),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Text(
-                            text = when {
-                                busy -> "Switching..."
-                                is5gOnly -> "Restore Normal Network"
-                                else -> "Turn On Force 5G"
-                            },
+                            text = primaryButtonText,
                             modifier = Modifier.padding(vertical = 4.dp),
                             fontWeight = FontWeight.SemiBold
                         )
@@ -687,12 +730,8 @@ private fun ControlTab(
             }
         }
 
-        // 2. Clean Shizuku Strip
         item(key = "shizuku") {
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(20.dp)
-            ) {
+            Card(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(20.dp)) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -754,12 +793,8 @@ private fun ControlTab(
             }
         }
 
-        // 3. SIM Selector
         item(key = "sim") {
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(20.dp)
-            ) {
+            Card(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(20.dp)) {
                 Column(modifier = Modifier.padding(16.dp)) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -786,16 +821,15 @@ private fun ControlTab(
                         }
                     }
                     Spacer(Modifier.height(8.dp))
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        FilterChip(
-                            selected = selectedSubId == BanditPrefs.TARGET_DEFAULT_DATA_SIM,
-                            onClick = { onSelectSim(BanditPrefs.TARGET_DEFAULT_DATA_SIM) },
-                            label = { Text("Auto (Data SIM)") }
-                        )
-                        sims.forEach { sim ->
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        item(key = "sim_auto") {
+                            FilterChip(
+                                selected = selectedSubId == BanditPrefs.TARGET_DEFAULT_DATA_SIM,
+                                onClick = { onSelectSim(BanditPrefs.TARGET_DEFAULT_DATA_SIM) },
+                                label = { Text("Auto (Data SIM)") }
+                            )
+                        }
+                        items(items = sims, key = { it.subId }) { sim ->
                             FilterChip(
                                 selected = selectedSubId == sim.subId,
                                 onClick = { onSelectSim(sim.subId) },
@@ -807,52 +841,58 @@ private fun ControlTab(
             }
         }
 
-        // 4. Quick Settings Tile Behavior
-        item(key = "mode") {
+        item(key = "mode_header") {
+            Text(
+                text = "Quick Settings Tile Mode",
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp)
+            )
+        }
+
+        items(items = ToggleMode.entries, key = { it.id }) { mode ->
+            val selected = selectedMode == mode
             Card(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(20.dp)
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(16.dp))
+                    .clickable { onSelectMode(mode) },
+                shape = RoundedCornerShape(16.dp),
+                colors = CardDefaults.cardColors(
+                    containerColor = if (selected) {
+                        MaterialTheme.colorScheme.secondaryContainer
+                    } else {
+                        MaterialTheme.colorScheme.surfaceContainerLow
+                    }
+                )
             ) {
-                Column(modifier = Modifier.padding(16.dp)) {
-                    Text(
-                        text = "Quick Settings Tile Mode",
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.SemiBold
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    RadioButton(
+                        selected = selected,
+                        onClick = { onSelectMode(mode) }
                     )
-                    Spacer(Modifier.height(6.dp))
-                    ToggleMode.entries.forEach { mode ->
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(12.dp))
-                                .clickable { onSelectMode(mode) }
-                                .padding(vertical = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            RadioButton(
-                                selected = selectedMode == mode,
-                                onClick = { onSelectMode(mode) }
-                            )
-                            Spacer(Modifier.width(8.dp))
-                            Column {
-                                Text(
-                                    text = mode.title,
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    fontWeight = FontWeight.Medium
-                                )
-                                Text(
-                                    text = mode.description,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                        }
+                    Spacer(Modifier.width(8.dp))
+                    Column {
+                        Text(
+                            text = mode.title,
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.Medium
+                        )
+                        Text(
+                            text = mode.description,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
                     }
                 }
             }
         }
 
-        // 5. Quick Actions Row
         item(key = "actions") {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -935,11 +975,11 @@ private fun LogsTab(
     ) {
         item(key = "log_controls") {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    listOf("ALL" to "All", "TELEPHONY" to "Telephony", "SHIZUKU" to "Shizuku", "ERRORS" to "Errors").forEach { (id, label) ->
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    items(
+                        items = listOf("ALL" to "All", "TELEPHONY" to "Telephony", "SHIZUKU" to "Shizuku", "ERRORS" to "Errors"),
+                        key = { it.first }
+                    ) { (id, label) ->
                         FilterChip(
                             selected = filter == id,
                             onClick = { filter = id },
@@ -978,10 +1018,7 @@ private fun LogsTab(
             }
         } else {
             items(items = filtered, key = { it.id }) { entry ->
-                Card(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(14.dp)
-                ) {
+                Card(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(14.dp)) {
                     Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Text(
@@ -1015,9 +1052,12 @@ private fun LogsTab(
 private fun AboutTab(
     contentPadding: PaddingValues,
     activeIcon: BanditIcon,
+    themeMode: AppThemeMode,
+    devAvatar: ImageBitmap?,
     checkOnLaunch: Boolean,
     checkingUpdate: Boolean,
     onSelectIcon: (BanditIcon) -> Unit,
+    onChangeTheme: (AppThemeMode) -> Unit,
     onToggleCheckOnLaunch: (Boolean) -> Unit,
     onManualCheckUpdate: () -> Unit,
     onOpenUrl: (String) -> Unit
@@ -1032,7 +1072,6 @@ private fun AboutTab(
         ),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        // 1. App Header Card
         item(key = "app_header") {
             Card(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(24.dp)) {
                 Column(
@@ -1079,7 +1118,28 @@ private fun AboutTab(
             }
         }
 
-        // 2. App Icon Switcher (Visor, Signal Lock, 5G Bolt)
+        item(key = "appearance") {
+            Card(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(20.dp)) {
+                Column(modifier = Modifier.padding(16.dp)) {
+                    Text(
+                        text = "Theme",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        items(items = AppThemeMode.entries, key = { it.id }) { mode ->
+                            FilterChip(
+                                selected = themeMode == mode,
+                                onClick = { onChangeTheme(mode) },
+                                label = { Text(mode.label) }
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
         item(key = "icon_switcher") {
             Card(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(20.dp)) {
                 Column(modifier = Modifier.padding(16.dp)) {
@@ -1123,7 +1183,6 @@ private fun AboutTab(
             }
         }
 
-        // 3. In-App Updater Card
         item(key = "updater") {
             Card(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(20.dp)) {
                 Column(
@@ -1174,7 +1233,6 @@ private fun AboutTab(
             }
         }
 
-        // 4. Developer Section
         item(key = "developer") {
             Card(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(20.dp)) {
                 Column(
@@ -1187,17 +1245,28 @@ private fun AboutTab(
                         fontWeight = FontWeight.SemiBold
                     )
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Surface(
-                            shape = CircleShape,
-                            color = MaterialTheme.colorScheme.primaryContainer,
-                            modifier = Modifier.size(44.dp)
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Text(
-                                    text = "OA",
-                                    fontWeight = FontWeight.Bold,
-                                    color = MaterialTheme.colorScheme.onPrimaryContainer
-                                )
+                        if (devAvatar != null) {
+                            Image(
+                                bitmap = devAvatar,
+                                contentDescription = "obito.abyss",
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier
+                                    .size(46.dp)
+                                    .clip(CircleShape)
+                            )
+                        } else {
+                            Surface(
+                                shape = CircleShape,
+                                color = MaterialTheme.colorScheme.primaryContainer,
+                                modifier = Modifier.size(46.dp)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Text(
+                                        text = "OA",
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.onPrimaryContainer
+                                    )
+                                }
                             }
                         }
                         Spacer(Modifier.width(12.dp))
@@ -1236,7 +1305,6 @@ private fun AboutTab(
             }
         }
 
-        // 5. Credits Card
         item(key = "credits") {
             Card(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(20.dp)) {
                 Column(

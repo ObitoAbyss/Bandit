@@ -101,11 +101,25 @@ class NetworkModeTileService : TileService() {
                 ShizukuState.READY -> {
                     if (readMask > 0L) {
                         val is5gOnly = TelephonyBitmasks.isNrOnly(readMask)
-                        tile.state = if (is5gOnly) Tile.STATE_ACTIVE else Tile.STATE_INACTIVE
-                        tile.label = if (is5gOnly) "5G Locked" else "Bandit 5G"
+                        val is4gOnly = TelephonyBitmasks.isLteOnly(readMask)
+                        val isNrLte = TelephonyBitmasks.isNrLteOnly(readMask)
+                        val mode = prefs.toggleMode
+                        val isActive = when (mode) {
+                            com.obitoabyss.bandit.data.ToggleMode.NR_LTE_TO_PREVIOUS -> isNrLte
+                            com.obitoabyss.bandit.data.ToggleMode.FORCE_4G_TO_PREVIOUS -> is4gOnly
+                            else -> is5gOnly
+                        }
+                        tile.state = if (isActive) Tile.STATE_ACTIVE else Tile.STATE_INACTIVE
+                        tile.label = when {
+                            is5gOnly -> "5G Locked"
+                            isNrLte -> "5G + 4G"
+                            is4gOnly -> "4G Locked"
+                            else -> "Bandit 5G"
+                        }
                         val shortMode = when {
                             is5gOnly -> "5G Only"
-                            TelephonyBitmasks.isLteOnly(readMask) -> "4G Only"
+                            isNrLte -> "5G + 4G"
+                            is4gOnly -> "4G Only"
                             else -> "Normal"
                         }
                         setTileSubtitle(tile, "$shortMode • $subLabel")
