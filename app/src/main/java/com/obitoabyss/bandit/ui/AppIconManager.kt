@@ -42,7 +42,9 @@ object AppIconManager {
         val pm = context.packageManager
         for (icon in BanditIcon.entries) {
             val cn = ComponentName(context, context.packageName + icon.aliasSuffix)
-            val state = pm.getComponentEnabledSetting(cn)
+            val state = runCatching { pm.getComponentEnabledSetting(cn) }.getOrDefault(
+                PackageManager.COMPONENT_ENABLED_STATE_DEFAULT
+            )
             if (state == PackageManager.COMPONENT_ENABLED_STATE_ENABLED) {
                 return icon
             }
@@ -50,17 +52,23 @@ object AppIconManager {
         return BanditIcon.VISOR
     }
 
-    fun setActiveIcon(context: Context, selected: BanditIcon) {
-        val pm = context.packageManager
-        for (icon in BanditIcon.entries) {
-            val cn = ComponentName(context, context.packageName + icon.aliasSuffix)
-            val newState = if (icon == selected) {
-                PackageManager.COMPONENT_ENABLED_STATE_ENABLED
-            } else {
-                PackageManager.COMPONENT_ENABLED_STATE_DISABLED
+    fun setActiveIcon(context: Context, selected: BanditIcon): Boolean {
+        return runCatching {
+            val pm = context.packageManager
+            for (icon in BanditIcon.entries) {
+                val cn = ComponentName(context, context.packageName + icon.aliasSuffix)
+                val newState = if (icon == selected) {
+                    PackageManager.COMPONENT_ENABLED_STATE_ENABLED
+                } else {
+                    PackageManager.COMPONENT_ENABLED_STATE_DISABLED
+                }
+                pm.setComponentEnabledSetting(cn, newState, PackageManager.DONT_KILL_APP)
             }
-            pm.setComponentEnabledSetting(cn, newState, PackageManager.DONT_KILL_APP)
+            BanditLogger.log("ICON", "Switched launcher icon to ${selected.label}")
+            true
+        }.getOrElse { e ->
+            BanditLogger.log("ICON", "Failed to switch icon: ${e.message}", isError = true)
+            false
         }
-        BanditLogger.log("ICON", "Switched launcher icon to ${selected.label}")
     }
 }

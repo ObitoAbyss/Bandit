@@ -7,16 +7,18 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
-import android.os.Build
 import android.os.IBinder
 import android.telephony.SubscriptionManager
 import androidx.compose.runtime.Immutable
 import androidx.core.content.ContextCompat
 import com.obitoabyss.bandit.data.BanditPrefs
-import com.obitoabyss.bandit.data.ToggleMode
+import com.obitoabyss.bandit.data.BanditSessionState
 import com.obitoabyss.bandit.logging.BanditLogger
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withTimeoutOrNull
 import rikka.shizuku.Shizuku
 import rikka.shizuku.ShizukuBinderWrapper
+import kotlin.coroutines.resume
 
 enum class ShizukuState {
     NOT_INSTALLED,
@@ -45,25 +47,31 @@ data class SimInfo(
         }
 }
 
-@Immutable
-data class ReadResult(
-    val success: Boolean,
-    val mask: Long = -1L,
-    val engine: String = "",
-    val error: String? = null
-)
+sealed class SimResolution {
+    data class Resolved(val subId: Int, val label: String) : SimResolution()
+    data class Unavailable(val reason: String) : SimResolution()
+}
 
-@Immutable
-data class SwitchResult(
-    val success: Boolean,
-    val appliedMask: Long = -1L,
-    val engine: String = "",
-    val message: String
-)
-
-object ShizukuTelephonyController {
+object ShizukuTelephonyController : TelephonyGateway {
     private const val SHIZUKU_PACKAGE = "moe.shizuku.privileged.api"
     const val SHIZUKU_REQUEST_CODE = 5055
+
+    @Volatile
+    private var sharedEngine: NetworkTransitionEngine? = null
+
+    fun engine(context: Context): NetworkTransitionEngine {
+        return sharedEngine ?: synchronized(this) {
+            sharedEngine ?: NetworkTransitionEngine(
+                gateway = this,
+                store = BanditPrefs(context.applicationContext),
+                logger = object : TransitionLogger {
+                    override fun log(tag: String, message: String, isError: Boolean) {
+                        BanditLogger.log(tag, message, isError)
+                    }
+                }
+            ).also { sharedEngine = it }
+        }
+    }
 
     fun getShizukuState(context: Context): ShizukuState {
         val installed = runCatching {
@@ -80,6 +88,36 @@ object ShizukuTelephonyController {
         }.getOrDefault(false)
 
         return if (granted) ShizukuState.READY else ShizukuState.NO_PERMISSION
+    }
+
+    /**
+     * Event-driven, non-blocking bounded wait for Shizuku's binder on cold process start.
+     * Uses Shizuku.OnBinderReceivedListener instead of any hardcoded sleep.
+     */
+    suspend fun awaitShizukuReady(context: Context, timeoutMs: Long = 1500L): ShizukuState {
+        val immediate = getShizukuState(context)
+        if (immediate == ShizukuState.READY || immediate == ShizukuState.NOT_INSTALLED) {
+            return immediate
+        }
+        withTimeoutOrNull(timeoutMs) {
+            suspendCancellableCoroutine { cont ->
+                val listener = object : Shizuku.OnBinderReceivedListener {
+                    override fun onBinderReceived() {
+                        Shizuku.removeBinderReceivedListener(this)
+                        if (cont.isActive) cont.resume(Unit)
+                    }
+                }
+                Shizuku.addBinderReceivedListenerSticky(listener)
+                cont.invokeOnCancellation {
+                    Shizuku.removeBinderReceivedListener(listener)
+                }
+                if (Shizuku.pingBinder()) {
+                    Shizuku.removeBinderReceivedListener(listener)
+                    if (cont.isActive) cont.resume(Unit)
+                }
+            }
+        }
+        return getShizukuState(context)
     }
 
     fun requestShizukuPermission() {
@@ -110,7 +148,7 @@ object ShizukuTelephonyController {
         ) == PackageManager.PERMISSION_GRANTED
 
         if (!hasPerm) {
-            return if (defaultDataSubId != SubscriptionManager.INVALID_SUBSCRIPTION_ID) {
+            return if (SubscriptionManager.isValidSubscriptionId(defaultDataSubId)) {
                 listOf(
                     SimInfo(
                         subId = defaultDataSubId,
@@ -139,28 +177,36 @@ object ShizukuTelephonyController {
         }
     }
 
-    fun resolveTargetSubId(context: Context, prefs: BanditPrefs): Pair<Int, String> {
-        return resolveTargetSubIdFromList(getActiveSims(context), prefs)
+    fun resolveTargetSim(context: Context, prefs: BanditPrefs): SimResolution {
+        return resolveTargetSimFromList(getActiveSims(context), prefs)
     }
 
-    fun resolveTargetSubIdFromList(sims: List<SimInfo>, prefs: BanditPrefs): Pair<Int, String> {
+    /**
+     * Resolves a valid target SIM without ever fabricating a hardcoded subId.
+     */
+    fun resolveTargetSimFromList(sims: List<SimInfo>, prefs: BanditPrefs): SimResolution {
         val pinned = prefs.targetSubId
         if (pinned != BanditPrefs.TARGET_DEFAULT_DATA_SIM) {
             val match = sims.firstOrNull { it.subId == pinned }
-            if (match != null) {
-                return match.subId to match.shortLabel
+            return if (match != null) {
+                SimResolution.Resolved(match.subId, match.shortLabel)
+            } else {
+                SimResolution.Unavailable("Pinned SIM is currently removed or disabled. Pick Auto or an active SIM.")
             }
         }
+
         val defaultSub = SubscriptionManager.getDefaultDataSubscriptionId()
-        if (defaultSub != SubscriptionManager.INVALID_SUBSCRIPTION_ID) {
+        if (SubscriptionManager.isValidSubscriptionId(defaultSub)) {
             val match = sims.firstOrNull { it.subId == defaultSub }
-            return defaultSub to (match?.shortLabel ?: "Data SIM")
+            return SimResolution.Resolved(defaultSub, match?.shortLabel ?: "Active Data SIM")
         }
-        val firstSim = sims.firstOrNull()
+
+        val firstSim = sims.firstOrNull { SubscriptionManager.isValidSubscriptionId(it.subId) }
         if (firstSim != null) {
-            return firstSim.subId to firstSim.shortLabel
+            return SimResolution.Resolved(firstSim.subId, firstSim.shortLabel)
         }
-        return 1 to "SIM 1"
+
+        return SimResolution.Unavailable("No active SIM card detected.")
     }
 
     @SuppressLint("PrivateApi")
@@ -176,25 +222,29 @@ object ShizukuTelephonyController {
             ?: throw IllegalStateException("ITelephony.Stub.asInterface returned null")
     }
 
-    fun readCurrentNetworkMask(subId: Int): ReadResult {
+    override fun readCurrent(subId: Int): ModemReadResult {
         return runCatching {
             val telephony = getITelephony()
             val cls = telephony.javaClass
 
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                val m = runCatching {
-                    cls.getMethod(
-                        "getAllowedNetworkTypesForReason",
-                        Int::class.javaPrimitiveType,
-                        Int::class.javaPrimitiveType
+            // Probe actual method availability (covers API 31–36+ without brittle SDK assumptions)
+            val mReason = runCatching {
+                cls.getMethod(
+                    "getAllowedNetworkTypesForReason",
+                    Int::class.javaPrimitiveType,
+                    Int::class.javaPrimitiveType
+                )
+            }.getOrNull()
+            if (mReason != null) {
+                val res = runCatching { mReason.invoke(telephony, subId, TelephonyBitmasks.REASON_USER) }
+                val value = (res.getOrNull() as? Number)?.toLong()
+                if (value != null && value > 0L) {
+                    BanditLogger.log("TELEPHONY", "Read USER reason mask subId=$subId -> 0x${value.toString(16)}")
+                    return ModemReadResult(
+                        success = true,
+                        mask = value,
+                        engine = "AllowedTypesForReason"
                     )
-                }.getOrNull()
-                if (m != null) {
-                    val value = (m.invoke(telephony, subId, TelephonyBitmasks.REASON_USER) as? Number)?.toLong()
-                    if (value != null && value > 0L) {
-                        BanditLogger.log("TELEPHONY", "Read subId=$subId via API 31+ -> 0x${value.toString(16)}")
-                        return ReadResult(true, value, "API 31+ (Reason)")
-                    }
                 }
             }
 
@@ -202,10 +252,15 @@ object ShizukuTelephonyController {
                 cls.getMethod("getAllowedNetworkTypes", Int::class.javaPrimitiveType)
             }.getOrNull()
             if (mAllowed != null) {
-                val value = (mAllowed.invoke(telephony, subId) as? Number)?.toLong()
+                val res = runCatching { mAllowed.invoke(telephony, subId) }
+                val value = (res.getOrNull() as? Number)?.toLong()
                 if (value != null && value > 0L) {
-                    BanditLogger.log("TELEPHONY", "Read subId=$subId via Legacy Bitmask -> 0x${value.toString(16)}")
-                    return ReadResult(true, value, "Legacy Bitmask")
+                    BanditLogger.log("TELEPHONY", "Read AllowedNetworkTypes subId=$subId -> 0x${value.toString(16)}")
+                    return ModemReadResult(
+                        success = true,
+                        mask = value,
+                        engine = "AllowedTypes"
+                    )
                 }
             }
 
@@ -213,68 +268,71 @@ object ShizukuTelephonyController {
                 cls.getMethod("getPreferredNetworkType", Int::class.javaPrimitiveType)
             }.getOrNull()
             if (mPref != null) {
-                val legacyInt = (mPref.invoke(telephony, subId) as? Number)?.toInt()
+                val res = runCatching { mPref.invoke(telephony, subId) }
+                val legacyInt = (res.getOrNull() as? Number)?.toInt()
                 if (legacyInt != null && legacyInt >= 0) {
-                    val mask = TelephonyBitmasks.legacyModeToMask(legacyInt)
-                    BanditLogger.log("TELEPHONY", "Read subId=$subId via Legacy Mode($legacyInt) -> 0x${mask.toString(16)}")
-                    return ReadResult(true, mask, "Legacy Mode ($legacyInt)")
+                    val mappedMask = TelephonyBitmasks.legacyModeToMaskOrNull(legacyInt) ?: -1L
+                    BanditLogger.log("TELEPHONY", "Read LegacyMode($legacyInt) subId=$subId -> mask=0x${if (mappedMask > 0) mappedMask.toString(16) else "unknown"}")
+                    return ModemReadResult(
+                        success = true,
+                        mask = mappedMask,
+                        legacyMode = legacyInt,
+                        engine = "LegacyMode"
+                    )
                 }
             }
 
-            BanditLogger.log("TELEPHONY", "No supported read method found on ROM", isError = true)
-            ReadResult(false, error = "No supported ITelephony read method found on this ROM.")
+            val err = "No supported ITelephony read method succeeded on this ROM."
+            BanditLogger.log("TELEPHONY", err, isError = true)
+            ModemReadResult(false, error = err)
         }.getOrElse { e ->
-            val rootCause = e.cause ?: e
-            val msg = rootCause.message ?: rootCause.javaClass.simpleName
-            BanditLogger.log("TELEPHONY", "Read failed on subId=$subId: $msg", isError = true)
-            ReadResult(false, error = msg)
+            val root = e.cause ?: e
+            val msg = root.message ?: root.javaClass.simpleName
+            BanditLogger.log("TELEPHONY", "Read failed subId=$subId: $msg", isError = true)
+            ModemReadResult(false, error = msg)
         }
     }
 
-    fun applyNetworkMask(subId: Int, targetMask: Long): SwitchResult {
+    override fun applyTarget(subId: Int, targetMask: Long, targetLegacyMode: Int?): ModemApplyResult {
         return runCatching {
             val telephony = getITelephony()
             val cls = telephony.javaClass
             var lastError: String? = null
 
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                val m = runCatching {
-                    cls.getMethod(
-                        "setAllowedNetworkTypesForReason",
-                        Int::class.javaPrimitiveType,
-                        Int::class.javaPrimitiveType,
-                        Long::class.javaPrimitiveType
-                    )
-                }.getOrNull()
-                if (m != null) {
-                    val res = runCatching {
-                        m.invoke(telephony, subId, TelephonyBitmasks.REASON_USER, targetMask)
-                    }
-                    if (res.isSuccess) {
-                        val accepted = (res.getOrNull() as? Boolean) ?: true
-                        if (accepted) {
-                            val verify = readCurrentNetworkMask(subId)
-                            val applied = if (verify.success) verify.mask else targetMask
-                            BanditLogger.log(
-                                "TELEPHONY",
-                                "Applied 0x${targetMask.toString(16)} on subId=$subId via API 31+ (verified=0x${applied.toString(16)})"
-                            )
-                            return SwitchResult(
-                                success = true,
-                                appliedMask = applied,
-                                engine = "API 31+ (Reason)",
-                                message = "Switched to ${TelephonyBitmasks.describeMask(applied)}"
-                            )
-                        } else {
-                            lastError = "Modem rejected setAllowedNetworkTypesForReason"
-                        }
+            // Tier 1: setAllowedNetworkTypesForReason(int subId, int reason, long mask)
+            val mReason = runCatching {
+                cls.getMethod(
+                    "setAllowedNetworkTypesForReason",
+                    Int::class.javaPrimitiveType,
+                    Int::class.javaPrimitiveType,
+                    Long::class.javaPrimitiveType
+                )
+            }.getOrNull()
+            if (mReason != null && targetMask > 0L) {
+                val call = runCatching {
+                    mReason.invoke(telephony, subId, TelephonyBitmasks.REASON_USER, targetMask)
+                }
+                if (call.isSuccess) {
+                    val ret = call.getOrNull()
+                    val accepted = (ret as? Boolean) ?: true
+                    if (accepted) {
+                        // Stop here — never cascade into another setter after acceptance!
+                        return verifyAfterApply(
+                            subId = subId,
+                            targetMask = targetMask,
+                            targetLegacy = null,
+                            engine = "AllowedTypesForReason"
+                        )
                     } else {
-                        val cause = res.exceptionOrNull()?.cause ?: res.exceptionOrNull()
-                        lastError = cause?.message ?: cause?.javaClass?.simpleName
+                        lastError = "Modem rejected setAllowedNetworkTypesForReason"
                     }
+                } else {
+                    val cause = call.exceptionOrNull()?.cause ?: call.exceptionOrNull()
+                    lastError = cause?.message ?: cause?.javaClass?.simpleName
                 }
             }
 
+            // Tier 2: setAllowedNetworkTypes(int subId, long mask)
             val mAllowed = runCatching {
                 cls.getMethod(
                     "setAllowedNetworkTypes",
@@ -282,22 +340,27 @@ object ShizukuTelephonyController {
                     Long::class.javaPrimitiveType
                 )
             }.getOrNull()
-            if (mAllowed != null) {
-                val res = runCatching { mAllowed.invoke(telephony, subId, targetMask) }
-                if (res.isSuccess && ((res.getOrNull() as? Boolean) ?: true)) {
-                    BanditLogger.log("TELEPHONY", "Applied 0x${targetMask.toString(16)} via Legacy Bitmask")
-                    return SwitchResult(
-                        success = true,
-                        appliedMask = targetMask,
-                        engine = "Legacy Bitmask",
-                        message = "Switched to ${TelephonyBitmasks.describeMask(targetMask)}"
-                    )
-                } else if (res.isFailure) {
-                    val cause = res.exceptionOrNull()?.cause ?: res.exceptionOrNull()
+            if (mAllowed != null && targetMask > 0L) {
+                val call = runCatching { mAllowed.invoke(telephony, subId, targetMask) }
+                if (call.isSuccess) {
+                    val accepted = (call.getOrNull() as? Boolean) ?: true
+                    if (accepted) {
+                        return verifyAfterApply(
+                            subId = subId,
+                            targetMask = targetMask,
+                            targetLegacy = null,
+                            engine = "AllowedTypes"
+                        )
+                    } else {
+                        lastError = "Modem rejected setAllowedNetworkTypes"
+                    }
+                } else {
+                    val cause = call.exceptionOrNull()?.cause ?: call.exceptionOrNull()
                     lastError = cause?.message ?: cause?.javaClass?.simpleName
                 }
             }
 
+            // Tier 3: Legacy setPreferredNetworkType(int subId, int mode)
             val mPref = runCatching {
                 cls.getMethod(
                     "setPreferredNetworkType",
@@ -305,95 +368,146 @@ object ShizukuTelephonyController {
                     Int::class.javaPrimitiveType
                 )
             }.getOrNull()
-            if (mPref != null) {
-                val legacyMode = TelephonyBitmasks.maskToLegacyMode(targetMask)
-                val res = runCatching { mPref.invoke(telephony, subId, legacyMode) }
-                if (res.isSuccess && ((res.getOrNull() as? Boolean) ?: true)) {
-                    BanditLogger.log("TELEPHONY", "Applied Legacy Mode($legacyMode) on subId=$subId")
-                    return SwitchResult(
-                        success = true,
-                        appliedMask = targetMask,
-                        engine = "Legacy Mode ($legacyMode)",
-                        message = "Switched to ${TelephonyBitmasks.describeMask(targetMask)}"
-                    )
-                } else if (res.isFailure) {
-                    val cause = res.exceptionOrNull()?.cause ?: res.exceptionOrNull()
+            val legacyInt = targetLegacyMode ?: TelephonyBitmasks.maskToLegacyModeOrNull(targetMask)
+            if (mPref != null && legacyInt != null && legacyInt >= 0) {
+                val call = runCatching { mPref.invoke(telephony, subId, legacyInt) }
+                if (call.isSuccess) {
+                    val accepted = (call.getOrNull() as? Boolean) ?: true
+                    if (accepted) {
+                        return verifyAfterApply(
+                            subId = subId,
+                            targetMask = targetMask,
+                            targetLegacy = legacyInt,
+                            engine = "LegacyMode($legacyInt)"
+                        )
+                    } else {
+                        lastError = "Modem rejected setPreferredNetworkType($legacyInt)"
+                    }
+                } else {
+                    val cause = call.exceptionOrNull()?.cause ?: call.exceptionOrNull()
                     lastError = cause?.message ?: cause?.javaClass?.simpleName
                 }
             }
 
-            val err = lastError ?: "ROM blocked ITelephony switch. Use RadioInfo in Logs tab."
-            BanditLogger.log("TELEPHONY", "Apply failed on subId=$subId: $err", isError = true)
-            SwitchResult(success = false, message = err)
+            val err = lastError ?: "ROM blocked ITelephony switch or unsupported legacy mode. Use RadioInfo in Logs."
+            BanditLogger.log("TELEPHONY", "Apply FAILED subId=$subId: $err", isError = true)
+            ModemApplyResult(
+                outcome = SwitchOutcome.FAILED,
+                requestedMask = targetMask,
+                message = err
+            )
         }.getOrElse { e ->
             val cause = e.cause ?: e
             val err = cause.message ?: cause.javaClass.simpleName
-            BanditLogger.log("TELEPHONY", "Apply exception on subId=$subId: $err", isError = true)
-            SwitchResult(success = false, message = err)
+            BanditLogger.log("TELEPHONY", "Apply exception subId=$subId: $err", isError = true)
+            ModemApplyResult(
+                outcome = SwitchOutcome.FAILED,
+                requestedMask = targetMask,
+                message = err
+            )
         }
     }
 
-    fun toggleNetworkMode(context: Context, prefs: BanditPrefs, source: String = "App"): SwitchResult {
-        val state = getShizukuState(context)
+    private fun verifyAfterApply(
+        subId: Int,
+        targetMask: Long,
+        targetLegacy: Int?,
+        engine: String
+    ): ModemApplyResult {
+        val read = readCurrent(subId)
+        if (!read.success) {
+            val msg = "Request accepted ($engine), but unable to verify on this ROM."
+            BanditLogger.log("TELEPHONY", "$msg Error: ${read.error}", isError = false)
+            return ModemApplyResult(
+                outcome = SwitchOutcome.ACCEPTED_UNVERIFIED,
+                requestedMask = targetMask,
+                engine = engine,
+                message = msg
+            )
+        }
+
+        val matched = when {
+            targetMask > 0L && read.mask > 0L -> TelephonyBitmasks.cellularMasksEqual(targetMask, read.mask)
+            targetLegacy != null && read.legacyMode >= 0 -> targetLegacy == read.legacyMode
+            else -> false
+        }
+
+        return if (matched) {
+            val desc = if (read.mask > 0L) TelephonyBitmasks.describeMask(read.mask) else "Mode ${read.legacyMode}"
+            val detail = if (engine == "AllowedTypesForReason") {
+                "Verified user preference: $desc (subject to carrier/modem policy)"
+            } else {
+                "Verified: $desc"
+            }
+            BanditLogger.log("TELEPHONY", "$detail [$engine]")
+            ModemApplyResult(
+                outcome = SwitchOutcome.VERIFIED_SUCCESS,
+                requestedMask = targetMask,
+                verifiedMask = read.mask,
+                verifiedLegacyMode = read.legacyMode,
+                engine = engine,
+                message = detail
+            )
+        } else {
+            val expectedDesc = TelephonyBitmasks.describeMask(targetMask)
+            val actualDesc = if (read.mask > 0L) TelephonyBitmasks.describeMask(read.mask) else "Legacy ${read.legacyMode}"
+            val msg = "Requested $expectedDesc, but modem reported $actualDesc."
+            BanditLogger.log("TELEPHONY", "MISMATCH [$engine]: $msg", isError = true)
+            ModemApplyResult(
+                outcome = SwitchOutcome.MISMATCH,
+                requestedMask = targetMask,
+                verifiedMask = read.mask,
+                verifiedLegacyMode = read.legacyMode,
+                engine = engine,
+                message = msg
+            )
+        }
+    }
+
+    suspend fun toggleForActiveSim(
+        context: Context,
+        prefs: BanditPrefs,
+        source: String
+    ): ModemApplyResult {
+        val state = awaitShizukuReady(context)
         if (state != ShizukuState.READY) {
-            BanditLogger.log("SHIZUKU", "$source toggle blocked: $state", isError = true)
-            return SwitchResult(false, message = "Start Shizuku first")
+            return ModemApplyResult(
+                outcome = SwitchOutcome.FAILED,
+                message = "Shizuku is not ready ($state)"
+            )
         }
-
-        val (subId, simLabel) = resolveTargetSubId(context, prefs)
-        val currentRead = readCurrentNetworkMask(subId)
-        val currentMask = if (currentRead.success) currentRead.mask else -1L
-        val currentlyNrOnly = TelephonyBitmasks.isNrOnly(currentMask)
-        val currentlyLteOnly = TelephonyBitmasks.isLteOnly(currentMask)
-        val currentlyNrLteOnly = TelephonyBitmasks.isNrLteOnly(currentMask)
-        val isLockedMode = currentlyNrOnly || currentlyLteOnly || currentlyNrLteOnly
-
-        if (currentMask > 0L && !isLockedMode) {
-            prefs.savePreviousMask(subId, currentMask)
-        }
-
-        val savedPrevious = prefs.getSavedPreviousMask(subId)
-            .takeIf {
-                it > 0L &&
-                    !TelephonyBitmasks.isNrOnly(it) &&
-                    !TelephonyBitmasks.isLteOnly(it) &&
-                    !TelephonyBitmasks.isNrLteOnly(it)
+        return when (val sim = resolveTargetSim(context, prefs)) {
+            is SimResolution.Unavailable -> {
+                BanditLogger.log("TELEPHONY", "$source aborted: ${sim.reason}", isError = true)
+                ModemApplyResult(outcome = SwitchOutcome.NO_SIM, message = sim.reason)
             }
-            ?: TelephonyBitmasks.MASK_AUTO_ALL
-
-        val targetMask = when (prefs.toggleMode) {
-            ToggleMode.FORCE_5G_TO_PREVIOUS -> {
-                if (currentlyNrOnly) savedPrevious else TelephonyBitmasks.MASK_NR_ONLY
-            }
-            ToggleMode.FORCE_5G_TO_4G_ONLY -> {
-                if (currentlyNrOnly) TelephonyBitmasks.MASK_LTE_ONLY else TelephonyBitmasks.MASK_NR_ONLY
-            }
-            ToggleMode.NR_LTE_TO_PREVIOUS -> {
-                if (currentlyNrLteOnly) savedPrevious else TelephonyBitmasks.MASK_NR_LTE
-            }
-            ToggleMode.FORCE_4G_TO_PREVIOUS -> {
-                if (currentlyLteOnly) savedPrevious else TelephonyBitmasks.MASK_LTE_ONLY
-            }
-            ToggleMode.CYCLE_THREE_WAY -> {
-                when {
-                    currentlyNrOnly -> savedPrevious
-                    currentlyLteOnly -> TelephonyBitmasks.MASK_NR_ONLY
-                    else -> TelephonyBitmasks.MASK_LTE_ONLY
-                }
+            is SimResolution.Resolved -> {
+                engine(context).toggle(sim.subId, sim.label, prefs.toggleMode, source)
             }
         }
-
-        BanditLogger.log("TELEPHONY", "$source toggle ($simLabel, mode=${prefs.toggleMode.id}) -> 0x${targetMask.toString(16)}")
-        return applyNetworkMask(subId, targetMask)
     }
 
-    fun resetToAuto(context: Context, prefs: BanditPrefs): SwitchResult {
-        if (getShizukuState(context) != ShizukuState.READY) {
-            return SwitchResult(false, message = "Start Shizuku first")
+    suspend fun resetAutoForActiveSim(context: Context, prefs: BanditPrefs): ModemApplyResult {
+        val state = awaitShizukuReady(context)
+        if (state != ShizukuState.READY) {
+            return ModemApplyResult(outcome = SwitchOutcome.FAILED, message = "Shizuku is not ready")
         }
-        val (subId, simLabel) = resolveTargetSubId(context, prefs)
-        BanditLogger.log("TELEPHONY", "Emergency Reset to Auto on $simLabel (subId=$subId)")
-        return applyNetworkMask(subId, TelephonyBitmasks.MASK_AUTO_ALL)
+        return when (val sim = resolveTargetSim(context, prefs)) {
+            is SimResolution.Unavailable -> ModemApplyResult(outcome = SwitchOutcome.NO_SIM, message = sim.reason)
+            is SimResolution.Resolved -> engine(context).resetToAuto(sim.subId, sim.label)
+        }
+    }
+
+    suspend fun readAndReconcileForActiveSim(
+        context: Context,
+        prefs: BanditPrefs
+    ): Triple<SimResolution, ModemReadResult?, BanditSessionState> {
+        val sim = resolveTargetSim(context, prefs)
+        if (sim !is SimResolution.Resolved) {
+            return Triple(sim, null, BanditSessionState())
+        }
+        val (read, session) = engine(context).readAndReconcile(sim.subId)
+        return Triple(sim, read, session)
     }
 
     fun openRadioInfoFallback(context: Context): Boolean {

@@ -51,7 +51,44 @@ enum class ToggleMode(
     }
 }
 
-class BanditPrefs(context: Context) {
+enum class SessionStatus(val id: String) {
+    /** Bandit does not currently own a locked network session on this SIM. */
+    IDLE("idle"),
+    /** Bandit owns an active lock and knows the exact original pre-Bandit state. */
+    ACTIVE("active"),
+    /** A transition was initiated (or accepted without verified readback) and awaits reconciliation. */
+    PENDING_UNCERTAIN("pending_uncertain");
+
+    companion object {
+        fun fromId(id: String?): SessionStatus =
+            entries.firstOrNull { it.id == id } ?: IDLE
+    }
+}
+
+/**
+ * Per-SIM crash-safe restoration state owned by Bandit.
+ * Persisted synchronously (commit()) on a background thread BEFORE invoking telephony setters.
+ */
+data class BanditSessionState(
+    val status: SessionStatus = SessionStatus.IDLE,
+    val originalMask: Long = -1L,
+    val originalLegacyMode: Int = -1,
+    val appliedMask: Long = -1L,
+    val appliedLegacyMode: Int = -1,
+    val appliedModeId: String = "",
+    val pendingIsRestore: Boolean = false
+) {
+    val hasOriginalSnapshot: Boolean
+        get() = originalMask > 0L || originalLegacyMode >= 0
+}
+
+interface SessionStore {
+    fun getSession(subId: Int): BanditSessionState
+    fun commitSession(subId: Int, state: BanditSessionState): Boolean
+    fun clearSession(subId: Int): Boolean
+}
+
+class BanditPrefs(context: Context) : SessionStore {
     private val prefs = context.getSharedPreferences("bandit_prefs", Context.MODE_PRIVATE)
 
     var themeMode: AppThemeMode
@@ -78,14 +115,50 @@ class BanditPrefs(context: Context) {
             prefs.edit().putBoolean(KEY_CHECK_UPDATE_LAUNCH, value).apply()
         }
 
-    fun getSavedPreviousMask(subId: Int): Long {
-        return prefs.getLong("$KEY_PREV_MASK_PREFIX$subId", -1L)
+    override fun getSession(subId: Int): BanditSessionState {
+        val prefix = "$KEY_SESSION_PREFIX${subId}_"
+        val status = SessionStatus.fromId(prefs.getString("${prefix}status", SessionStatus.IDLE.id))
+        if (status == SessionStatus.IDLE) return BanditSessionState()
+        return BanditSessionState(
+            status = status,
+            originalMask = prefs.getLong("${prefix}orig_mask", -1L),
+            originalLegacyMode = prefs.getInt("${prefix}orig_legacy", -1),
+            appliedMask = prefs.getLong("${prefix}applied_mask", -1L),
+            appliedLegacyMode = prefs.getInt("${prefix}applied_legacy", -1),
+            appliedModeId = prefs.getString("${prefix}mode_id", "") ?: "",
+            pendingIsRestore = prefs.getBoolean("${prefix}pending_restore", false)
+        )
     }
 
-    fun savePreviousMask(subId: Int, mask: Long) {
-        if (mask > 0L) {
-            prefs.edit().putLong("$KEY_PREV_MASK_PREFIX$subId", mask).apply()
-        }
+    /**
+     * Synchronously commits session state to disk for crash-safety.
+     * MUST be invoked off the main thread (Dispatchers.IO).
+     */
+    override fun commitSession(subId: Int, state: BanditSessionState): Boolean {
+        if (state.status == SessionStatus.IDLE) return clearSession(subId)
+        val prefix = "$KEY_SESSION_PREFIX${subId}_"
+        return prefs.edit()
+            .putString("${prefix}status", state.status.id)
+            .putLong("${prefix}orig_mask", state.originalMask)
+            .putInt("${prefix}orig_legacy", state.originalLegacyMode)
+            .putLong("${prefix}applied_mask", state.appliedMask)
+            .putInt("${prefix}applied_legacy", state.appliedLegacyMode)
+            .putString("${prefix}mode_id", state.appliedModeId)
+            .putBoolean("${prefix}pending_restore", state.pendingIsRestore)
+            .commit()
+    }
+
+    override fun clearSession(subId: Int): Boolean {
+        val prefix = "$KEY_SESSION_PREFIX${subId}_"
+        return prefs.edit()
+            .remove("${prefix}status")
+            .remove("${prefix}orig_mask")
+            .remove("${prefix}orig_legacy")
+            .remove("${prefix}applied_mask")
+            .remove("${prefix}applied_legacy")
+            .remove("${prefix}mode_id")
+            .remove("${prefix}pending_restore")
+            .commit()
     }
 
     companion object {
@@ -93,7 +166,7 @@ class BanditPrefs(context: Context) {
         private const val KEY_THEME_MODE = "theme_mode"
         private const val KEY_TOGGLE_MODE = "toggle_mode"
         private const val KEY_TARGET_SUB_ID = "target_sub_id"
-        private const val KEY_PREV_MASK_PREFIX = "prev_mask_"
         private const val KEY_CHECK_UPDATE_LAUNCH = "check_update_launch"
+        private const val KEY_SESSION_PREFIX = "session_v2_"
     }
 }
