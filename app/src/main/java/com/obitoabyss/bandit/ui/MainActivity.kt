@@ -534,11 +534,9 @@ private fun BanditScreen() {
                     if (showDeviceTips) {
                         Spacer(Modifier.height(10.dp))
                         Text(
-                            text = "• Poco / Xiaomi (HyperOS): In Developer Options, enable Wireless Debugging AND 'USB debugging (Security settings)'. Set Battery Saver to 'No restrictions' and turn on Autostart for Shizuku and Bandit.
-" +
-                                "• After a reboot: Restart Shizuku once via Wireless Debugging (no re-pairing needed).
-" +
-                                "• 5G SA vs NSA: On 5G SA networks (e.g., Jio), NR Only keeps data + VoNR calls active. On 5G NSA networks (e.g., Airtel), NR Only can drop signal/calls—toggle Bandit OFF to restore your default bands immediately.",
+                            text = "• Poco / Xiaomi (HyperOS): In Developer Options, enable Wireless Debugging AND 'USB debugging (Security settings)'. Set Battery Saver to 'No restrictions' and turn on Autostart for Shizuku and Bandit.\n" +
+                                    "• After a reboot: Restart Shizuku once via Wireless Debugging (no re-pairing needed).\n" +
+                                    "• 5G SA vs NSA: On 5G SA networks (e.g., Jio), NR Only keeps data + VoNR calls active. On 5G NSA networks (e.g., Airtel), NR Only can drop signal/calls—toggle Bandit OFF to restore your default bands immediately.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )

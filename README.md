@@ -27,8 +27,10 @@ Created by **obito.abyss**.
    - Set **Battery Saver -> No restrictions** and enable **Autostart** for both **Shizuku** and **Bandit**.
 
 ## GitHub Actions Workflows
-- **Sync Source from ZIP (`sync-zip.yml`)**: Upload `Bandit.zip` to the repo root (or `incoming/`) and run the workflow to cleanly replace app source files while keeping `.git/`, `.github/workflows/`, and `version.properties`.
-- **Build & Release Bandit (`release.yml`)**: Run manually with `patch`, `minor`, `major`, or `none` bump to compile a signed Release APK and publish a GitHub Release with changelog.
+- **Unpack Uploaded Zip (`unpack-zip.yml`)**: Upload `Bandit.zip` to the repo root and run to validate, unpack, clean old `app/src`, preserve `.github` & `version.properties`, delete the ZIP, and commit.
+- **Verify Code (`verify-code.yml`)**: Fast Kotlin compile check (`compileDebugKotlin` + `testDebugUnitTest`) without waiting for APK packaging.
+- **Build & Release Bandit (`build-apk.yml`)**: Full release/debug APK builder with signing via GitHub Secrets, SHA-256 checksums, version bumping, artifact upload, and GitHub Release publishing.
+- **Rollback Last Unpack Commit (`rollback.yml`)**: Safely reverts the most recent unpack commit after typing `REVERT`.
 
 ## License
 Licensed under the **GNU General Public License v3.0 (GPL-3.0)**. See [LICENSE](LICENSE).

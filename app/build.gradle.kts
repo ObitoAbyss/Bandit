@@ -27,7 +27,7 @@ android {
         versionName = appVersionName
     }
 
-    val keystoreFile = rootProject.file("bandit-release.jks")
+    val keystoreFile = System.getenv("KEYSTORE_FILE")?.takeIf { it.isNotBlank() }?.let(::file) ?: rootProject.file("bandit-release.jks")
     val ksPassword = System.getenv("KEYSTORE_PASSWORD")
     val kAlias = System.getenv("KEY_ALIAS")
     val kPassword = System.getenv("KEY_PASSWORD")
