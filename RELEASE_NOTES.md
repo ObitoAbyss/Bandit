@@ -1,7 +1,6 @@
-### Bandit v1.0.0
+### Bandit v1.0.1
 
-- **Quick Settings Tile**: Toggle **Force 5G (NR Only)** straight from your Android Quick Settings shade via Shizuku (no root required).
-- **Restore Previous Bands (Default)**: Automatically snapshots your current preferred network bitmask before locking to 5G NR Only, and restores those exact bands when toggled off.
-- **Customizable Modes**: Switch between `Force 5G <-> Previous Bands`, `Force 5G <-> 4G Only`, `Force 5G <-> Auto`, or a `3-Way Cycle`.
-- **Universal Android Support (Android 10–16+)**: Multi-tier `ITelephony` Shizuku engine with readback verification plus a 1-tap `RadioInfo` (`*#*#4636#*#*`) fallback.
-- **Dual-SIM Ready**: Automatically follows your active Mobile Data SIM or lets you pin SIM 1 / SIM 2.
+- **Fixed Shizuku Detection**: Registered `rikka.shizuku.ShizukuProvider` in `AndroidManifest.xml` and added automatic foreground (`ON_RESUME`) refresh so Bandit detects Shizuku immediately.
+- **Massive APK Size Reduction**: Removed `material-icons-extended` (~40 MB debug bloat) and replaced with lightweight inline vector drawables.
+- **Smooth UI Performance**: Moved all Shizuku, `PackageManager`, `SubscriptionManager`, and `TileService` calls off the main UI thread onto `Dispatchers.IO` and eliminated duplicate SIM queries.
+- **Fixed Compile Typo**: Fixed multiline string escaping in `MainActivity.kt`.

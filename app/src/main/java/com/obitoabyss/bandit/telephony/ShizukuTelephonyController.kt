@@ -134,7 +134,10 @@ object ShizukuTelephonyController {
     }
 
     fun resolveTargetSubId(context: Context, prefs: BanditPrefs): Pair<Int, String> {
-        val sims = getActiveSims(context)
+        return resolveTargetSubIdFromList(getActiveSims(context), prefs)
+    }
+
+    fun resolveTargetSubIdFromList(sims: List<SimInfo>, prefs: BanditPrefs): Pair<Int, String> {
         val pinned = prefs.targetSubId
         if (pinned != BanditPrefs.TARGET_DEFAULT_DATA_SIM) {
             val match = sims.firstOrNull { it.subId == pinned }

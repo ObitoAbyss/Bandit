@@ -30,14 +30,9 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.AddToHomeScreen
-import androidx.compose.material.icons.rounded.CellTower
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material.icons.rounded.RestartAlt
-import androidx.compose.material.icons.rounded.SettingsInputAntenna
-import androidx.compose.material.icons.rounded.SimCard
 import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -57,6 +52,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -65,13 +61,18 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.obitoabyss.bandit.BuildConfig
 import com.obitoabyss.bandit.R
 import com.obitoabyss.bandit.data.BanditPrefs
 import com.obitoabyss.bandit.data.ToggleMode
+import com.obitoabyss.bandit.telephony.ReadResult
 import com.obitoabyss.bandit.telephony.ShizukuState
 import com.obitoabyss.bandit.telephony.ShizukuTelephonyController
 import com.obitoabyss.bandit.telephony.SimInfo
@@ -82,6 +83,13 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import rikka.shizuku.Shizuku
+
+private data class RefreshSnapshot(
+    val state: ShizukuState,
+    val sims: List<SimInfo>,
+    val simLabel: String,
+    val read: ReadResult?
+)
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -99,12 +107,13 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun BanditScreen() {
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     val scope = rememberCoroutineScope()
     val prefs = remember { BanditPrefs(context) }
 
-    var shizukuState by remember { mutableStateOf(ShizukuTelephonyController.getShizukuState(context)) }
+    var shizukuState by remember { mutableStateOf(ShizukuState.NOT_RUNNING) }
     var sims by remember { mutableStateOf<List<SimInfo>>(emptyList()) }
-    var selectedSubId by remember { mutableStateOf(prefs.targetSubId) }
+    var selectedSubId by remember { mutableIntStateOf(prefs.targetSubId) }
     var selectedMode by remember { mutableStateOf(prefs.toggleMode) }
     var currentMask by remember { mutableLongStateOf(-1L) }
     var activeSimLabel by remember { mutableStateOf("Active Data SIM") }
@@ -114,26 +123,34 @@ private fun BanditScreen() {
 
     fun refreshAll() {
         scope.launch {
-            shizukuState = ShizukuTelephonyController.getShizukuState(context)
-            sims = ShizukuTelephonyController.getActiveSims(context)
-            val (subId, label) = ShizukuTelephonyController.resolveTargetSubId(context, prefs)
-            activeSimLabel = label
-            if (shizukuState == ShizukuState.READY) {
-                val read = withContext(Dispatchers.IO) {
+            val snapshot = withContext(Dispatchers.IO) {
+                val state = ShizukuTelephonyController.getShizukuState(context)
+                val activeSims = ShizukuTelephonyController.getActiveSims(context)
+                val (subId, label) = ShizukuTelephonyController.resolveTargetSubIdFromList(activeSims, prefs)
+                val read = if (state == ShizukuState.READY) {
                     ShizukuTelephonyController.readCurrentNetworkMask(subId)
+                } else {
+                    null
                 }
-                currentMask = if (read.success) read.mask else -1L
-                if (!read.success && !read.error.isNullOrBlank()) {
-                    statusMessage = "Read note: ${read.error}"
+                runCatching {
+                    TileService.requestListeningState(
+                        context,
+                        ComponentName(context, NetworkModeTileService::class.java)
+                    )
+                }
+                RefreshSnapshot(state, activeSims, label, read)
+            }
+
+            shizukuState = snapshot.state
+            sims = snapshot.sims
+            activeSimLabel = snapshot.simLabel
+            if (snapshot.read != null) {
+                currentMask = if (snapshot.read.success) snapshot.read.mask else -1L
+                if (!snapshot.read.success && !snapshot.read.error.isNullOrBlank()) {
+                    statusMessage = "Read note: ${snapshot.read.error}"
                 }
             } else {
                 currentMask = -1L
-            }
-            runCatching {
-                TileService.requestListeningState(
-                    context,
-                    ComponentName(context, NetworkModeTileService::class.java)
-                )
             }
         }
     }
@@ -142,17 +159,24 @@ private fun BanditScreen() {
         ActivityResultContracts.RequestPermission()
     ) { refreshAll() }
 
-    DisposableEffect(Unit) {
+    DisposableEffect(lifecycleOwner) {
         val permListener = Shizuku.OnRequestPermissionResultListener { _, _ -> refreshAll() }
         val binderReceived = Shizuku.OnBinderReceivedListener { refreshAll() }
         val binderDead = Shizuku.OnBinderDeadListener { refreshAll() }
+        val lifecycleObserver = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                refreshAll()
+            }
+        }
         Shizuku.addRequestPermissionResultListener(permListener)
         Shizuku.addBinderReceivedListenerSticky(binderReceived)
         Shizuku.addBinderDeadListener(binderDead)
+        lifecycleOwner.lifecycle.addObserver(lifecycleObserver)
         onDispose {
             Shizuku.removeRequestPermissionResultListener(permListener)
             Shizuku.removeBinderReceivedListener(binderReceived)
             Shizuku.removeBinderDeadListener(binderDead)
+            lifecycleOwner.lifecycle.removeObserver(lifecycleObserver)
         }
     }
 
@@ -210,7 +234,7 @@ private fun BanditScreen() {
                 Column(modifier = Modifier.padding(18.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Icon(
-                            imageVector = Icons.Rounded.CellTower,
+                            painter = painterResource(R.drawable.ic_cell_tower),
                             contentDescription = null,
                             modifier = Modifier.size(28.dp),
                             tint = MaterialTheme.colorScheme.primary
@@ -393,7 +417,11 @@ private fun BanditScreen() {
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Rounded.SimCard, contentDescription = null, modifier = Modifier.size(20.dp))
+                            Icon(
+                                painter = painterResource(R.drawable.ic_sim_card),
+                                contentDescription = null,
+                                modifier = Modifier.size(20.dp)
+                            )
                             Spacer(Modifier.width(8.dp))
                             Text(
                                 text = "Target SIM",
@@ -470,7 +498,11 @@ private fun BanditScreen() {
                             },
                             modifier = Modifier.fillMaxWidth()
                         ) {
-                            Icon(Icons.Rounded.AddToHomeScreen, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Icon(
+                                painter = painterResource(R.drawable.ic_add_tile),
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
                             Spacer(Modifier.width(8.dp))
                             Text("Add Quick Settings Tile")
                         }
@@ -493,7 +525,11 @@ private fun BanditScreen() {
                             enabled = shizukuState == ShizukuState.READY,
                             modifier = Modifier.weight(1f)
                         ) {
-                            Icon(Icons.Rounded.RestartAlt, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Icon(
+                                painter = painterResource(R.drawable.ic_reset),
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
                             Spacer(Modifier.width(6.dp))
                             Text("Reset Auto")
                         }
@@ -507,7 +543,11 @@ private fun BanditScreen() {
                             },
                             modifier = Modifier.weight(1f)
                         ) {
-                            Icon(Icons.Rounded.SettingsInputAntenna, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Icon(
+                                painter = painterResource(R.drawable.ic_radio),
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
                             Spacer(Modifier.width(6.dp))
                             Text("RadioInfo")
                         }
@@ -535,8 +575,8 @@ private fun BanditScreen() {
                         Spacer(Modifier.height(10.dp))
                         Text(
                             text = "• Poco / Xiaomi (HyperOS): In Developer Options, enable Wireless Debugging AND 'USB debugging (Security settings)'. Set Battery Saver to 'No restrictions' and turn on Autostart for Shizuku and Bandit.\n" +
-                                    "• After a reboot: Restart Shizuku once via Wireless Debugging (no re-pairing needed).\n" +
-                                    "• 5G SA vs NSA: On 5G SA networks (e.g., Jio), NR Only keeps data + VoNR calls active. On 5G NSA networks (e.g., Airtel), NR Only can drop signal/calls—toggle Bandit OFF to restore your default bands immediately.",
+                                "• After a reboot: Restart Shizuku once via Wireless Debugging (no re-pairing needed).\n" +
+                                "• 5G SA vs NSA: On 5G SA networks (e.g., Jio), NR Only keeps data + VoNR calls active. On 5G NSA networks (e.g., Airtel), NR Only can drop signal/calls—toggle Bandit OFF to restore your default bands immediately.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
