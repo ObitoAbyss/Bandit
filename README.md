@@ -4,11 +4,11 @@
   <p><strong>Lock 5G in one tap from your Android Quick Settings — no root, no dialer codes.</strong></p>
 
   <p>
-    <a href="LICENSE"><img src="https://img.shields.io/badge/License-GPL--3.0-22d3ee?style=for-the-badge" alt="GPL-3.0 License" /></a>
-    <img src="https://img.shields.io/badge/Android-10%2B-34d399?style=for-the-badge&logo=android&logoColor=white" alt="Android 10+" />
-    <a href="https://shizuku.rikka.app/"><img src="https://img.shields.io/badge/Powered%20by-Shizuku-818cf8?style=for-the-badge" alt="Powered by Shizuku" /></a>
-    <a href="https://github.com/ObitoAbyss/Bandit/releases"><img src="https://img.shields.io/github/v/release/ObitoAbyss/Bandit?style=for-the-badge&color=38bdf8" alt="Latest Release" /></a>
-    <a href="https://github.com/ObitoAbyss/Bandit/releases"><img src="https://img.shields.io/github/downloads/ObitoAbyss/Bandit/total?style=for-the-badge&color=a78bfa" alt="Downloads" /></a>
+    <a href="LICENSE"><img src="https://img.shields.io/badge/License-GPL--3.0-22d3ee?style=flat" alt="GPL-3.0 License" /></a>
+    <img src="https://img.shields.io/badge/Android-10%2B-34d399?style=flat&logo=android&logoColor=white" alt="Android 10+" />
+    <a href="https://shizuku.rikka.app/"><img src="https://img.shields.io/badge/Powered%20by-Shizuku-818cf8?style=flat" alt="Powered by Shizuku" /></a>
+    <a href="https://github.com/ObitoAbyss/Bandit/releases"><img src="https://img.shields.io/github/v/release/ObitoAbyss/Bandit?style=flat&color=38bdf8" alt="Latest Release" /></a>
+    <a href="https://github.com/ObitoAbyss/Bandit/releases"><img src="https://img.shields.io/github/downloads/ObitoAbyss/Bandit/total?style=flat&color=a78bfa" alt="Downloads" /></a>
   </p>
 </div>
 
