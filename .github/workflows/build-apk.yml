@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       build_type:
-        description: "Build variant (release = signed + R8 minified; debug = fast test build)"
+        description: "Build variant (release = signed + R8 minified; debug = fast test build artifact only)"
         required: true
         default: "release"
         type: choice
@@ -12,7 +12,7 @@ on:
           - release
           - debug
       publish_release:
-        description: "Publish to GitHub Releases (false = upload as private workflow artifact only)"
+        description: "Publish to GitHub Releases (requires build_type=release on main with permanent signing key)"
         required: true
         default: true
         type: boolean
@@ -28,7 +28,7 @@ on:
           - none
           - update_existing_tag
       target_version:
-        description: "Optional exact version (e.g. 1.0.0)"
+        description: "Optional exact version (e.g. 1.0.1)"
         required: false
         default: ""
         type: string
@@ -60,6 +60,25 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
+      - name: Validate release policy guards
+        env:
+          BUILD_TYPE: ${{ inputs.build_type }}
+          PUBLISH_RELEASE: ${{ inputs.publish_release }}
+          PRERELEASE: ${{ inputs.prerelease }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          if [ "$PUBLISH_RELEASE" = "true" ]; then
+            if [ "$BUILD_TYPE" != "release" ]; then
+              echo "::error::Cannot publish a debug build to GitHub Releases. Use build_type=release, or set publish_release=false for a private debug artifact."
+              exit 1
+            fi
+            if [ "$REF_NAME" != "main" ] && [ "$PRERELEASE" != "true" ]; then
+              echo "::error::Public stable releases may only be published from the 'main' branch (current: $REF_NAME)."
+              exit 1
+            fi
+          fi
+
       - name: Checkout repository
         uses: actions/checkout@v6
         with:
@@ -124,13 +143,24 @@ jobs:
         if: inputs.build_type == 'release'
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          PUBLISH_RELEASE: ${{ inputs.publish_release }}
         run: |
-          if [ -n "$KEYSTORE_BASE64" ]; then
+          set -euo pipefail
+          if [ -n "$KEYSTORE_BASE64" ] && [ -n "$KEYSTORE_PASSWORD" ] && [ -n "$KEY_ALIAS" ] && [ -n "$KEY_PASSWORD" ]; then
             printf '%s' "$KEYSTORE_BASE64" | tr -d '\n\r ' | base64 -d > "$RUNNER_TEMP/bandit-release.jks"
             echo "KEYSTORE_FILE=$RUNNER_TEMP/bandit-release.jks" >> "$GITHUB_ENV"
             echo "SIGNING_LABEL=Signed with permanent release key." >> "$GITHUB_ENV"
+            echo "REQUIRE_RELEASE_SIGNING=true" >> "$GITHUB_ENV"
           else
-            echo "SIGNING_LABEL=Signed with debug key." >> "$GITHUB_ENV"
+            if [ "$PUBLISH_RELEASE" = "true" ]; then
+              echo "::error::Permanent release signing secrets (KEYSTORE_BASE64, KEYSTORE_PASSWORD, KEY_ALIAS, KEY_PASSWORD) are required to publish a release."
+              exit 1
+            fi
+            echo "SIGNING_LABEL=Signed with debug key (private artifact only)." >> "$GITHUB_ENV"
+            echo "REQUIRE_RELEASE_SIGNING=false" >> "$GITHUB_ENV"
           fi
 
       - name: Set up JDK 21 (builds Java 17 Android bytecode faster)
@@ -139,27 +169,33 @@ jobs:
           distribution: temurin
           java-version: 21
 
-      - name: Set up Gradle (with caching)
+      - name: Set up Gradle 8.11.1 (with caching)
         uses: gradle/actions/setup-gradle@v6
         with:
           gradle-version: 8.11.1
 
-      - name: Build APK
+      - name: Run Unit Tests & Build APK
         env:
           VERSION_NAME: ${{ steps.ver.outputs.version_name }}
           BUILD_TYPE: ${{ inputs.build_type }}
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          REQUIRE_RELEASE_SIGNING: ${{ env.REQUIRE_RELEASE_SIGNING }}
         run: |
           set -euo pipefail
+          GRADLE_CMD="gradle"
+          if [ -x ./gradlew ] && [ -f gradle/wrapper/gradle-wrapper.jar ]; then
+            GRADLE_CMD="./gradlew"
+          fi
+          $GRADLE_CMD testDebugUnitTest --stacktrace
           mkdir -p dist_apks
           if [ "$BUILD_TYPE" = "debug" ]; then
-            gradle assembleDebug --stacktrace
+            $GRADLE_CMD assembleDebug --stacktrace
             APK_SRC=$(find app/build/outputs/apk/debug -name "*.apk" | head -n 1)
             cp "$APK_SRC" "dist_apks/Bandit-v${VERSION_NAME}-debug.apk"
           else
-            gradle assembleRelease --stacktrace
+            $GRADLE_CMD assembleRelease -PrequireReleaseSigning="${REQUIRE_RELEASE_SIGNING:-false}" --stacktrace
             APK_SRC=$(find app/build/outputs/apk/release -name "*.apk" | head -n 1)
             cp "$APK_SRC" "dist_apks/Bandit-v${VERSION_NAME}.apk"
           fi
@@ -208,7 +244,7 @@ jobs:
             (cd dist_apks && sha256sum *.apk)
             echo '```'
             echo ""
-            echo "**Build Info:** Version \`v${VERSION_NAME}\` (Code \`${VERSION_CODE}\`) · ${SIGNING_LABEL:-Debug build}"
+            echo "**Build Info:** Version \`v${VERSION_NAME}\` (Code \`${VERSION_CODE}\`) · ${SIGNING_LABEL}"
           } > generated_release_notes.md
 
       - name: Commit version.properties & Publish GitHub Release
