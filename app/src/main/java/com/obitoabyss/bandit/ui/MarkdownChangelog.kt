@@ -109,8 +109,9 @@ object MarkdownParser {
             }
 
             // Heading (# .. ######)
-            headingRegex.matchEntire(trimmed)?.let { m ->
-                blocks.add(MarkdownBlock.Heading(m.groupValues[1].length, m.groupValues[2].trim()))
+            val headingMatch = headingRegex.matchEntire(trimmed)
+            if (headingMatch != null) {
+                blocks.add(MarkdownBlock.Heading(headingMatch.groupValues[1].length, headingMatch.groupValues[2].trim()))
                 i++
                 continue
             }
@@ -140,23 +141,26 @@ object MarkdownParser {
             }
 
             // Task checklist (- [x] / - [ ])
-            taskRegex.matchEntire(trimmed)?.let { m ->
-                val checked = m.groupValues[1].equals("x", ignoreCase = true)
-                blocks.add(MarkdownBlock.TaskItem(checked, m.groupValues[2].trim()))
+            val taskMatch = taskRegex.matchEntire(trimmed)
+            if (taskMatch != null) {
+                val checked = taskMatch.groupValues[1].equals("x", ignoreCase = true)
+                blocks.add(MarkdownBlock.TaskItem(checked, taskMatch.groupValues[2].trim()))
                 i++
                 continue
             }
 
             // Bullet list (- / * / +)
-            bulletRegex.matchEntire(trimmed)?.let { m ->
-                blocks.add(MarkdownBlock.BulletItem(m.groupValues[1].trim()))
+            val bulletMatch = bulletRegex.matchEntire(trimmed)
+            if (bulletMatch != null) {
+                blocks.add(MarkdownBlock.BulletItem(bulletMatch.groupValues[1].trim()))
                 i++
                 continue
             }
 
             // Numbered list (1. )
-            numberedRegex.matchEntire(trimmed)?.let { m ->
-                blocks.add(MarkdownBlock.NumberedItem(m.groupValues[1], m.groupValues[2].trim()))
+            val numberedMatch = numberedRegex.matchEntire(trimmed)
+            if (numberedMatch != null) {
+                blocks.add(MarkdownBlock.NumberedItem(numberedMatch.groupValues[1], numberedMatch.groupValues[2].trim()))
                 i++
                 continue
             }
