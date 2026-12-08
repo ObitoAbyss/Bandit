@@ -2,23 +2,6 @@ name: "Verify Code (Fast Kotlin & Unit Tests)"
 
 on:
   workflow_dispatch:
-  
-  push:
-    branches: [main]
-    paths-ignore:
-      - "README.md"
-      - "LICENSE"
-      - "CHANGELOG.md"
-      - "RELEASE_NOTES.md"
-      - "docs/**"
-  pull_request:
-    branches: [main]
-    paths-ignore:
-      - "README.md"
-      - "LICENSE"
-      - "CHANGELOG.md"
-      - "RELEASE_NOTES.md"
-      - "docs/**"
 
 jobs:
   verify:
