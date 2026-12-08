@@ -10,33 +10,45 @@
     <a href="https://github.com/ObitoAbyss/Bandit/releases"><img src="https://img.shields.io/github/v/release/ObitoAbyss/Bandit?style=flat&color=38bdf8" alt="Latest Release" /></a>
     <a href="https://github.com/ObitoAbyss/Bandit/releases"><img src="https://img.shields.io/github/downloads/ObitoAbyss/Bandit/total?style=flat&color=a78bfa" alt="Downloads" /></a>
   </p>
+
+  <p>
+    <a href="docs/SETUP.md">Setup Guide</a> ·
+    <a href="docs/TROUBLESHOOTING.md">Troubleshooting</a> ·
+    <a href="CHANGELOG.md">Changelog</a> ·
+    <a href="CONTRIBUTING.md">Contributing</a>
+  </p>
 </div>
 
 ---
+
+### Screenshots
+<table>
+  <tr>
+    <td align="center"><img src="docs/screenshots/control.png" alt="Control Screen" width="210" /><br /><sub><b>Control</b></sub></td>
+    <td align="center"><img src="docs/screenshots/qs-tile.png" alt="Quick Settings Tile" width="210" /><br /><sub><b>Quick Settings Tile</b></sub></td>
+    <td align="center"><img src="docs/screenshots/logs.png" alt="Debug Logs" width="210" /><br /><sub><b>Debug Logs</b></sub></td>
+    <td align="center"><img src="docs/screenshots/about.png" alt="About &amp; Themes" width="210" /><br /><sub><b>About &amp; Themes</b></sub></td>
+  </tr>
+</table>
 
 ### Why Bandit?
 Normally, forcing **5G Only** on Android means dialing `*#*#4636#*#*`, opening Phone Information, and digging through dropdowns every single time. **Bandit** puts a clean **Bandit 5G** tile right in your Quick Settings shade—tap once to lock 5G, and tap again to restore your exact previous network bands.
 
 ### Highlights
-- **1-Tap Quick Settings Tile**: Lock 5G or switch back to normal/4G straight from your notification shade.
-- **Smart Restore**: Remembers your previous network setting before forcing 5G and restores it when toggled off.
+- **1-Tap Quick Settings Tile**: Lock 5G or switch back to normal/4G straight from your notification shade without keeping the shade open.
+- **Crash-Safe Smart Restore**: Captures your exact previous network setting (including 4G Only, 5G + 4G Only, or custom bands) before switching and restores it cleanly on tap off.
+- **5 Switch Modes**: `Force 5G ↔ Normal`, `Force 5G ↔ 4G Only`, `5G + 4G Only ↔ Normal` *(great for 5G NSA)*, `4G Only ↔ Normal`, and `3-Way Cycle`.
 - **Dual-SIM Friendly**: Follows your active Mobile Data SIM automatically, or lets you pin SIM 1 / SIM 2.
 - **Near-Zero Battery Impact**: Zero background services, zero wake locks, and zero polling.
-- **3 Selectable App Icons**: Switch between **Bandit Visor** (default), **Signal Lock**, and **5G Bolt** right inside the app.
-- **Built-In Debug Logs & In-App Updater**: View/copy live diagnostics and update directly from GitHub Releases with a changelog sheet.
+- **Customizable Look**: 4 themes (`System`, `Light`, `Dark`, `AMOLED` pure black) and 3 selectable vector icons (**Bandit Visor**, **Signal Lock**, **5G Bolt**).
+- **Debug Logs & Verified In-App Updater**: Built-in diagnostic log viewer and GitHub Releases updater with rich Markdown changelogs, SHA-256 verification, and signing-certificate checks.
 
 ### Quick Setup
 1. Install and start **[Shizuku](https://shizuku.rikka.app/download/)** (via Wireless Debugging on Android 11+, or ADB/root).
-2. Install **Bandit**, open it, and tap **Grant Access** when Shizuku prompts.
-3. Tap **Add to Quick Settings** (or drag **Bandit 5G** into your Quick Settings panel manually).
+2. Install the latest APK from **[Releases](https://github.com/ObitoAbyss/Bandit/releases)**, open **Bandit**, and tap **Grant**.
+3. Tap **Add QS Tile** (Android 13+) or add **Bandit 5G** manually in Quick Settings.
 
-<details>
-<summary><strong>Xiaomi / Poco (HyperOS / MIUI) Tips</strong></summary>
-
-- In **Developer Options**, enable **Wireless Debugging** and **USB debugging (Security settings)**.
-- Set **Battery Saver → No restrictions** and enable **Autostart** for **Shizuku** so Android doesn't stop it in the background.
-- Note on Indian carriers: **Jio (5G SA)** supports both data and VoNR calls on 5G Only, whereas **Airtel (5G NSA)** needs Normal/Auto mode for calls and signal—just tap the Bandit tile off anytime to restore normal bands immediately.
-</details>
+See the full **[Setup Guide](docs/SETUP.md)** and **[Troubleshooting Guide](docs/TROUBLESHOOTING.md)** for HyperOS/Samsung/OnePlus tips and 5G SA vs NSA notes.
 
 ### Credits & License
 - Built and maintained by **[obito.abyss](https://github.com/ObitoAbyss)**.
