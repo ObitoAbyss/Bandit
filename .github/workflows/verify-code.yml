@@ -19,7 +19,6 @@ on:
       - "CHANGELOG.md"
       - "RELEASE_NOTES.md"
       - "docs/**"
-  workflow_dispatch:
 
 jobs:
   verify:
