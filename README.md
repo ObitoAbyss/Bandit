@@ -24,10 +24,10 @@
 ### Screenshots
 <table>
   <tr>
-    <td align="center"><img src="docs/screenshots/control.png" alt="Control Screen" width="210" /><br /><sub><b>Control</b></sub></td>
-    <td align="center"><img src="docs/screenshots/qs-tile.png" alt="Quick Settings Tile" width="210" /><br /><sub><b>Quick Settings Tile</b></sub></td>
-    <td align="center"><img src="docs/screenshots/logs.png" alt="Debug Logs" width="210" /><br /><sub><b>Debug Logs</b></sub></td>
-    <td align="center"><img src="docs/screenshots/about.png" alt="About &amp; Themes" width="210" /><br /><sub><b>About &amp; Themes</b></sub></td>
+    <td align="center"><img src="docs/screenshots/control.webp" alt="Control Screen" width="210" /><br /><sub><b>Control</b></sub></td>
+    <td align="center"><img src="docs/screenshots/qs-tile.webp" alt="Quick Settings Tile" width="210" /><br /><sub><b>Quick Settings Tile</b></sub></td>
+    <td align="center"><img src="docs/screenshots/logs.webp" alt="Debug Logs" width="210" /><br /><sub><b>Debug Logs</b></sub></td>
+    <td align="center"><img src="docs/screenshots/about.webp" alt="About &amp; Themes" width="210" /><br /><sub><b>About &amp; Themes</b></sub></td>
   </tr>
 </table>
 
