@@ -22,16 +22,12 @@
 ---
 
 ### Screenshots
-<table>
-  <tr>
-    <td align="center" valign="top" width="50%"><img src="docs/screenshots/control.webp" alt="Control" width="240" /><br /><sub><b>Control</b></sub></td>
-    <td align="center" valign="top" width="50%"><img src="docs/screenshots/qs-tile.webp" alt="Quick Settings" width="240" /><br /><sub><b>Quick Settings</b></sub></td>
-  </tr>
-  <tr>
-    <td align="center" valign="top" width="50%"><img src="docs/screenshots/logs.webp" alt="Debug Logs" width="240" /><br /><sub><b>Debug Logs</b></sub></td>
-    <td align="center" valign="top" width="50%"><img src="docs/screenshots/about.webp" alt="About &amp; Themes" width="240" /><br /><sub><b>About &amp; Themes</b></sub></td>
-  </tr>
-</table>
+<p align="center">
+  <img src="docs/screenshots/control.webp" alt="Control" width="195" />
+  <img src="docs/screenshots/qs-tile.webp" alt="Quick Settings" width="195" />
+  <img src="docs/screenshots/logs.webp" alt="Debug Logs" width="195" />
+  <img src="docs/screenshots/about.webp" alt="About & Themes" width="195" />
+</p>
 
 ### Why Bandit?
 Normally, forcing **5G Only** on Android means dialing `*#*#4636#*#*`, opening Phone Information, and digging through dropdowns every single time. **Bandit** puts a clean **Bandit 5G** tile right in your Quick Settings shade—tap once to lock 5G, and tap again to restore your exact previous network bands.
