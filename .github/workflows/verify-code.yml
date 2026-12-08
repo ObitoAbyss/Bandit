@@ -1,6 +1,7 @@
 name: "Verify Code (Fast Kotlin & Unit Tests)"
 
 on:
+  workflow_dispatch:
   push:
     branches: [main]
     paths-ignore:
