@@ -1,6 +1,8 @@
 package com.obitoabyss.bandit.telephony
 
 import com.obitoabyss.bandit.data.BanditSessionState
+import com.obitoabyss.bandit.data.CustomCycleCodec
+import com.obitoabyss.bandit.data.CustomCycleStep
 import com.obitoabyss.bandit.data.SessionStatus
 import com.obitoabyss.bandit.data.SessionStore
 import com.obitoabyss.bandit.data.ToggleMode
@@ -122,7 +124,8 @@ class NetworkTransitionEngine(
         subId: Int,
         simLabel: String,
         mode: ToggleMode,
-        source: String
+        source: String,
+        customSteps: List<CustomCycleStep> = CustomCycleCodec.DEFAULT_STEPS
     ): ModemApplyResult = mutexFor(subId).withLock {
         val live = gateway.readCurrent(subId)
         var session = reconcileSession(subId, live)
@@ -151,7 +154,8 @@ class NetworkTransitionEngine(
             liveMask = liveMask,
             liveLegacy = liveLegacy,
             session = session,
-            isBanditOwned = isBanditOwned
+            isBanditOwned = isBanditOwned,
+            customSteps = customSteps
         )
 
         if (plan.targetMask <= 0L && (plan.targetLegacyMode == null || plan.targetLegacyMode < 0)) {
@@ -275,7 +279,8 @@ class NetworkTransitionEngine(
         liveMask: Long,
         liveLegacy: Int,
         session: BanditSessionState,
-        isBanditOwned: Boolean
+        isBanditOwned: Boolean,
+        customSteps: List<CustomCycleStep>
     ): TransitionPlan {
         // Capture original configuration if starting fresh; preserve original if Bandit already owns session!
         val origMask = if (isBanditOwned && session.hasOriginalSnapshot) session.originalMask else liveMask
@@ -357,6 +362,22 @@ class NetworkTransitionEngine(
                     else -> lockPlan(TelephonyBitmasks.MASK_LTE_ONLY)
                 }
             }
+            ToggleMode.CUSTOM_CYCLE -> {
+                val safeSteps = CustomCycleCodec.sanitize(customSteps)
+                val currentIdx = resolveCustomCycleIndex(
+                    steps = safeSteps,
+                    liveMask = liveMask,
+                    session = session,
+                    isBanditOwned = isBanditOwned
+                )
+                val nextIdx = (currentIdx + 1) % safeSteps.size
+                val nextStep = safeSteps[nextIdx]
+                if (nextStep.isRestoreNormal) {
+                    restorePlan()
+                } else {
+                    lockPlan(nextStep.mask)
+                }
+            }
         }
     }
 
@@ -368,5 +389,55 @@ class NetworkTransitionEngine(
             return live.legacyMode == expectedLegacy
         }
         return false
+    }
+
+    companion object {
+        /**
+         * Returns the index of the currently active step in [steps], or -1 if the modem
+         * is outside the configured steps (in which case the next tap enters step 0).
+         */
+        fun resolveCustomCycleIndex(
+            steps: List<CustomCycleStep>,
+            liveMask: Long,
+            session: BanditSessionState,
+            isBanditOwned: Boolean
+        ): Int {
+            val effectiveMask = if (liveMask > 0L) {
+                liveMask
+            } else if (isBanditOwned && session.appliedMask > 0L) {
+                session.appliedMask
+            } else {
+                -1L
+            }
+
+            if (effectiveMask > 0L) {
+                for (i in steps.indices) {
+                    val step = steps[i]
+                    if (!step.isRestoreNormal && TelephonyBitmasks.cellularMasksEqual(step.mask, effectiveMask)) {
+                        return i
+                    }
+                }
+            }
+
+            // If not matching any locked step, match the Normal/Restore slot if present
+            for (i in steps.indices) {
+                if (steps[i].isRestoreNormal) {
+                    return i
+                }
+            }
+            return -1
+        }
+
+        fun nextCustomCycleStep(
+            steps: List<CustomCycleStep>,
+            liveMask: Long,
+            session: BanditSessionState
+        ): Pair<Int, CustomCycleStep> {
+            val safeSteps = CustomCycleCodec.sanitize(steps)
+            val isBanditOwned = session.status == SessionStatus.ACTIVE || session.status == SessionStatus.PENDING_UNCERTAIN
+            val currentIdx = resolveCustomCycleIndex(safeSteps, liveMask, session, isBanditOwned)
+            val nextIdx = (currentIdx + 1) % safeSteps.size
+            return nextIdx to safeSteps[nextIdx]
+        }
     }
 }

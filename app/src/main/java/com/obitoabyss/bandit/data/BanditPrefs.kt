@@ -43,6 +43,11 @@ enum class ToggleMode(
         id = "cycle_three_way",
         title = "3-Way Cycle (Normal → 4G → 5G)",
         description = "Cycle through Normal, 4G Only, and 5G Only on each tap."
+    ),
+    CUSTOM_CYCLE(
+        id = "custom_cycle",
+        title = "Custom Cycle (Up to 5 Modes)",
+        description = "Build your own 2–5 step sequence of network bands for the Quick Settings tile."
     );
 
     companion object {
@@ -101,6 +106,12 @@ class BanditPrefs(context: Context) : SessionStore {
         get() = ToggleMode.fromId(prefs.getString(KEY_TOGGLE_MODE, ToggleMode.FORCE_5G_TO_PREVIOUS.id))
         set(value) {
             prefs.edit().putString(KEY_TOGGLE_MODE, value.id).apply()
+        }
+
+    var customCycleSteps: List<CustomCycleStep>
+        get() = CustomCycleCodec.decode(prefs.getString(KEY_CUSTOM_CYCLE_STEPS, null))
+        set(value) {
+            prefs.edit().putString(KEY_CUSTOM_CYCLE_STEPS, CustomCycleCodec.encode(value)).apply()
         }
 
     var targetSubId: Int
@@ -165,6 +176,7 @@ class BanditPrefs(context: Context) : SessionStore {
         const val TARGET_DEFAULT_DATA_SIM = -1
         private const val KEY_THEME_MODE = "theme_mode"
         private const val KEY_TOGGLE_MODE = "toggle_mode"
+        private const val KEY_CUSTOM_CYCLE_STEPS = "custom_cycle_steps_v1"
         private const val KEY_TARGET_SUB_ID = "target_sub_id"
         private const val KEY_CHECK_UPDATE_LAUNCH = "check_update_launch"
         private const val KEY_SESSION_PREFIX = "session_v2_"

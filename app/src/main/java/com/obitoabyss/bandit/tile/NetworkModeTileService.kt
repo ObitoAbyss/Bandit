@@ -3,13 +3,18 @@ package com.obitoabyss.bandit.tile
 import android.annotation.SuppressLint
 import android.app.PendingIntent
 import android.content.Intent
+import android.graphics.drawable.Icon
 import android.os.Build
 import android.service.quicksettings.Tile
 import android.service.quicksettings.TileService
 import android.widget.Toast
+import com.obitoabyss.bandit.R
 import com.obitoabyss.bandit.data.BanditPrefs
+import com.obitoabyss.bandit.data.BanditSessionState
+import com.obitoabyss.bandit.data.CustomCycleCodec
 import com.obitoabyss.bandit.data.SessionStatus
 import com.obitoabyss.bandit.data.ToggleMode
+import com.obitoabyss.bandit.telephony.NetworkTransitionEngine
 import com.obitoabyss.bandit.telephony.ShizukuState
 import com.obitoabyss.bandit.telephony.ShizukuTelephonyController
 import com.obitoabyss.bandit.telephony.SimResolution
@@ -101,7 +106,7 @@ class NetworkModeTileService : TileService() {
         var shizukuState = ShizukuState.NOT_RUNNING
         var simRes: SimResolution = SimResolution.Unavailable("Checking...")
         var readMask = -1L
-        var sessionStatus = SessionStatus.IDLE
+        var sessionState = BanditSessionState()
 
         coordinator.launchRefresh(
             fetch = {
@@ -111,7 +116,7 @@ class NetworkModeTileService : TileService() {
                         val (sim, read, session) = ShizukuTelephonyController.readAndReconcileForActiveSim(appContext, prefs)
                         simRes = sim
                         readMask = if (read?.success == true) read.mask else -1L
-                        sessionStatus = session.status
+                        sessionState = session
                     }
                 }
             },
@@ -121,16 +126,19 @@ class NetworkModeTileService : TileService() {
                 when (shizukuState) {
                     ShizukuState.NOT_INSTALLED -> {
                         currentTile.state = Tile.STATE_UNAVAILABLE
+                        currentTile.icon = Icon.createWithResource(this@NetworkModeTileService, R.drawable.ic_tile_5g)
                         currentTile.label = "Bandit 5G"
                         setTileSubtitle(currentTile, "Install Shizuku")
                     }
                     ShizukuState.NOT_RUNNING -> {
                         currentTile.state = Tile.STATE_INACTIVE
+                        currentTile.icon = Icon.createWithResource(this@NetworkModeTileService, R.drawable.ic_tile_5g)
                         currentTile.label = "Bandit 5G"
                         setTileSubtitle(currentTile, "Start Shizuku")
                     }
                     ShizukuState.NO_PERMISSION -> {
                         currentTile.state = Tile.STATE_INACTIVE
+                        currentTile.icon = Icon.createWithResource(this@NetworkModeTileService, R.drawable.ic_tile_5g)
                         currentTile.label = "Bandit 5G"
                         setTileSubtitle(currentTile, "Grant Access")
                     }
@@ -138,6 +146,7 @@ class NetworkModeTileService : TileService() {
                         when (val sim = simRes) {
                             is SimResolution.Unavailable -> {
                                 currentTile.state = Tile.STATE_UNAVAILABLE
+                                currentTile.icon = Icon.createWithResource(this@NetworkModeTileService, R.drawable.ic_tile_auto)
                                 currentTile.label = "Bandit 5G"
                                 setTileSubtitle(currentTile, "No Active SIM")
                             }
@@ -146,29 +155,68 @@ class NetworkModeTileService : TileService() {
                                     val is5gOnly = TelephonyBitmasks.isNrOnly(readMask)
                                     val is4gOnly = TelephonyBitmasks.isLteOnly(readMask)
                                     val isNrLte = TelephonyBitmasks.isNrLteOnly(readMask)
+                                    val is3gOnly = TelephonyBitmasks.isWcdmaOnly(readMask)
+                                    val is2gOnly = TelephonyBitmasks.isGsmOnly(readMask)
+                                    val shortMode = TelephonyBitmasks.shortLabelForMask(readMask)
+                                    val isNormalAuto = shortMode == "Normal"
+
+                                    val customSteps = CustomCycleCodec.sanitize(prefs.customCycleSteps)
+                                    val isBanditOwned = sessionState.status == SessionStatus.ACTIVE ||
+                                        sessionState.status == SessionStatus.PENDING_UNCERTAIN
+                                    val customIdx = if (prefs.toggleMode == ToggleMode.CUSTOM_CYCLE) {
+                                        NetworkTransitionEngine.resolveCustomCycleIndex(
+                                            steps = customSteps,
+                                            liveMask = readMask,
+                                            session = sessionState,
+                                            isBanditOwned = isBanditOwned
+                                        )
+                                    } else {
+                                        -1
+                                    }
+
                                     val isActive = when (prefs.toggleMode) {
                                         ToggleMode.NR_LTE_TO_PREVIOUS -> isNrLte
                                         ToggleMode.FORCE_4G_TO_PREVIOUS -> is4gOnly
+                                        ToggleMode.CYCLE_THREE_WAY -> is5gOnly || is4gOnly
+                                        ToggleMode.CUSTOM_CYCLE -> {
+                                            if (customIdx >= 0) !customSteps[customIdx].isRestoreNormal else !isNormalAuto
+                                        }
                                         else -> is5gOnly
                                     }
+
+                                    val iconRes = when {
+                                        is5gOnly -> R.drawable.ic_tile_5g
+                                        isNrLte -> R.drawable.ic_tile_5g4g
+                                        is4gOnly -> R.drawable.ic_tile_4g
+                                        is3gOnly -> R.drawable.ic_tile_3g
+                                        is2gOnly -> R.drawable.ic_tile_2g
+                                        isNormalAuto -> R.drawable.ic_tile_auto
+                                        else -> R.drawable.ic_tile_custom
+                                    }
+
                                     currentTile.state = if (isActive) Tile.STATE_ACTIVE else Tile.STATE_INACTIVE
+                                    currentTile.icon = Icon.createWithResource(this@NetworkModeTileService, iconRes)
                                     currentTile.label = when {
                                         is5gOnly -> "5G Locked"
                                         isNrLte -> "5G + 4G"
                                         is4gOnly -> "4G Locked"
-                                        else -> "Bandit 5G"
+                                        is3gOnly -> "3G Locked"
+                                        is2gOnly -> "2G Locked"
+                                        isNormalAuto -> "Bandit Auto"
+                                        else -> shortMode
                                     }
-                                    val shortMode = when {
-                                        is5gOnly -> "5G Only"
-                                        isNrLte -> "5G + 4G"
-                                        is4gOnly -> "4G Only"
-                                        else -> "Normal"
+
+                                    val subtitle = if (prefs.toggleMode == ToggleMode.CUSTOM_CYCLE && customIdx >= 0) {
+                                        "$shortMode (${customIdx + 1}/${customSteps.size}) • ${sim.label}"
+                                    } else {
+                                        "$shortMode • ${sim.label}"
                                     }
-                                    setTileSubtitle(currentTile, "$shortMode • ${sim.label}")
+                                    setTileSubtitle(currentTile, subtitle)
                                 } else {
                                     currentTile.state = Tile.STATE_INACTIVE
+                                    currentTile.icon = Icon.createWithResource(this@NetworkModeTileService, R.drawable.ic_tile_auto)
                                     currentTile.label = "Bandit 5G"
-                                    val suffix = if (sessionStatus == SessionStatus.PENDING_UNCERTAIN) "Unverified" else sim.label
+                                    val suffix = if (sessionState.status == SessionStatus.PENDING_UNCERTAIN) "Unverified" else sim.label
                                     setTileSubtitle(currentTile, suffix)
                                 }
                             }

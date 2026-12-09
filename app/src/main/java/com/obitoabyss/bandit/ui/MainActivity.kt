@@ -75,7 +75,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.obitoabyss.bandit.R
 import com.obitoabyss.bandit.data.AppThemeMode
 import com.obitoabyss.bandit.data.BanditPrefs
-import com.obitoabyss.bandit.data.SessionStatus
+import com.obitoabyss.bandit.data.BanditSessionState
 import com.obitoabyss.bandit.logging.BanditLogger
 import com.obitoabyss.bandit.telephony.ShizukuState
 import com.obitoabyss.bandit.telephony.ShizukuTelephonyController
@@ -106,7 +106,7 @@ private data class RefreshSnapshot(
     val simResolution: SimResolution,
     val hasPhonePerm: Boolean,
     val readMask: Long,
-    val sessionStatus: SessionStatus
+    val sessionState: BanditSessionState
 )
 
 class MainActivity : ComponentActivity() {
@@ -149,8 +149,10 @@ private fun BanditRootScreen(
     var hasPhonePerm by remember { mutableStateOf(false) }
     var selectedSubId by remember { mutableIntStateOf(prefs.targetSubId) }
     var selectedMode by remember { mutableStateOf(prefs.toggleMode) }
+    var customCycleSteps by remember { mutableStateOf(prefs.customCycleSteps) }
+    var showCustomCycleEditor by remember { mutableStateOf(false) }
     var currentMask by remember { mutableLongStateOf(-1L) }
-    var sessionStatus by remember { mutableStateOf(SessionStatus.IDLE) }
+    var sessionState by remember { mutableStateOf(BanditSessionState()) }
     var statusNotice by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
 
@@ -163,6 +165,18 @@ private fun BanditRootScreen(
     var downloadProgress by remember { mutableFloatStateOf(0f) }
 
     val logEntries by BanditLogger.entries.collectAsState()
+
+    val requestTileRefresh = remember(context) {
+        {
+            runCatching {
+                TileService.requestListeningState(
+                    context,
+                    ComponentName(context, NetworkModeTileService::class.java)
+                )
+            }
+            Unit
+        }
+    }
 
     // Coalesced refresh: prevents redundant concurrent IPC calls from ON_RESUME + binder callbacks
     var refreshJob by remember { mutableStateOf<Job?>(null) }
@@ -180,26 +194,21 @@ private fun BanditRootScreen(
                         val simRes = ShizukuTelephonyController.resolveTargetSimFromList(activeSims, prefs)
 
                         var mask = -1L
-                        var sessStatus = SessionStatus.IDLE
+                        var sess = BanditSessionState()
                         if (state == ShizukuState.READY && simRes is SimResolution.Resolved) {
                             val (read, session) = ShizukuTelephonyController.engine(context).readAndReconcile(simRes.subId)
                             mask = if (read.success) read.mask else -1L
-                            sessStatus = session.status
+                            sess = session
                         }
-                        runCatching {
-                            TileService.requestListeningState(
-                                context,
-                                ComponentName(context, NetworkModeTileService::class.java)
-                            )
-                        }
-                        RefreshSnapshot(state, activeSims, simRes, phonePerm, mask, sessStatus)
+                        requestTileRefresh()
+                        RefreshSnapshot(state, activeSims, simRes, phonePerm, mask, sess)
                     }
                     shizukuState = snapshot.state
                     sims = snapshot.sims
                     simResolution = snapshot.simResolution
                     hasPhonePerm = snapshot.hasPhonePerm
                     currentMask = snapshot.readMask
-                    sessionStatus = snapshot.sessionStatus
+                    sessionState = snapshot.sessionState
                 }
             }
         }
@@ -338,12 +347,13 @@ private fun BanditRootScreen(
                 shizukuState = shizukuState,
                 simResolution = simResolution,
                 currentMask = currentMask,
-                sessionStatus = sessionStatus,
+                sessionState = sessionState,
                 statusNotice = statusNotice,
                 sims = sims,
                 hasPhonePerm = hasPhonePerm,
                 selectedSubId = selectedSubId,
                 selectedMode = selectedMode,
+                customCycleSteps = customCycleSteps,
                 busy = busy,
                 onToggle = {
                     if (busy) return@ControlScreen
@@ -386,6 +396,10 @@ private fun BanditRootScreen(
                 onSelectMode = { mode ->
                     selectedMode = mode
                     prefs.toggleMode = mode
+                    requestTileRefresh()
+                },
+                onEditCustomCycle = {
+                    showCustomCycleEditor = true
                 },
                 onResetNormal = {
                     if (busy) return@ControlScreen
@@ -456,6 +470,20 @@ private fun BanditRootScreen(
                 }
             )
         }
+    }
+
+    if (showCustomCycleEditor) {
+        CustomCycleEditorSheet(
+            initialSteps = customCycleSteps,
+            onDismiss = { showCustomCycleEditor = false },
+            onSave = { updated ->
+                customCycleSteps = updated
+                prefs.customCycleSteps = updated
+                showCustomCycleEditor = false
+                requestTileRefresh()
+                Toast.makeText(context, "Saved ${updated.size}-step custom cycle", Toast.LENGTH_SHORT).show()
+            }
+        )
     }
 
     val release = availableRelease

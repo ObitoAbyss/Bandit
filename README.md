@@ -23,18 +23,19 @@
 
 ### Screenshots
 <p align="center">
-  <img src="docs/screenshots/control.webp" alt="Control" width="150" />
-  <img src="docs/screenshots/qs-tile.webp" alt="Quick Settings" width="150" />
-  <img src="docs/screenshots/logs.webp" alt="Debug Logs" width="150" />
-  <img src="docs/screenshots/about.webp" alt="About & Themes" width="150" />
+  <img src="docs/screenshots/control.webp" alt="Control Screen" width="48%" />
+  <img src="docs/screenshots/qs-tile.webp" alt="Quick Settings Tile" width="48%" />
+  <img src="docs/screenshots/logs.webp" alt="Debug Logs" width="48%" />
+  <img src="docs/screenshots/about.webp" alt="About &amp; Themes" width="48%" />
 </p>
+
 ### Why Bandit?
-Normally, forcing **5G Only** on Android means dialing `*#*#4636#*#*`, opening Phone Information, and digging through dropdowns every single time. **Bandit** puts a clean **Bandit 5G** tile right in your Quick Settings shade—tap once to lock 5G, and tap again to restore your exact previous network bands.
+Normally, forcing **5G Only** on Android means dialing `*#*#4636#*#*`, opening Phone Information, and digging through dropdowns every single time. **Bandit** puts a dynamic **Bandit 5G** tile right in your Quick Settings shade—tap once to lock 5G or cycle through your own custom band presets, and tap off to restore your exact previous network bands.
 
 ### Highlights
-- **1-Tap Quick Settings Tile**: Lock 5G or switch back to normal/4G straight from your notification shade without keeping the shade open.
-- **Crash-Safe Smart Restore**: Captures your exact previous network setting (including 4G Only, 5G + 4G Only, or custom bands) before switching and restores it cleanly on tap off.
-- **5 Switch Modes**: `Force 5G ↔ Normal`, `Force 5G ↔ 4G Only`, `5G + 4G Only ↔ Normal` *(great for 5G NSA)*, `4G Only ↔ Normal`, and `3-Way Cycle`.
+- **Dynamic Quick Settings Tile Icons**: The Quick Settings tile updates its vector icon live to match the active network band (`Auto`, `5G`, `5G+`, `4G`, `3G`, `2G`, or `Custom`) and displays your step progress in Custom Cycle mode.
+- **Custom Cycle (Up to 5 Modes)**: Build your own 2–5 step sequence from curated presets (`Normal`, `5G Only`, `5G + 4G`, `4G Only`, `4G + 3G`, `3G Only`, `2G Only`) or mix raw `5G / 4G / 3G / 2G` bands—plus 5 ready-to-use 1-tap presets.
+- **Crash-Safe Smart Restore**: Captures your exact previous network setting (including 4G Only, 5G + 4G Only, or custom bands) before switching and restores it cleanly when returning to Normal.
 - **Dual-SIM Friendly**: Follows your active Mobile Data SIM automatically, or lets you pin SIM 1 / SIM 2.
 - **Near-Zero Battery Impact**: Zero background services, zero wake locks, and zero polling.
 - **Customizable Look**: 4 themes (`System`, `Light`, `Dark`, `AMOLED` pure black) and 3 selectable vector icons (**Bandit Visor**, **Signal Lock**, **5G Bolt**).
@@ -43,7 +44,7 @@ Normally, forcing **5G Only** on Android means dialing `*#*#4636#*#*`, opening P
 ### Quick Setup
 1. Install and start **[Shizuku](https://shizuku.rikka.app/download/)** (via Wireless Debugging on Android 11+, or ADB/root).
 2. Install the latest APK from **[Releases](https://github.com/ObitoAbyss/Bandit/releases)**, open **Bandit**, and tap **Grant**.
-3. Tap **Add QS Tile** (Android 13+) or add **Bandit 5G** manually in Quick Settings.
+3. Tap **Add QS Tile** (Android 13+) or add **Bandit 5G** manually in Quick Settings. Long-press the tile anytime to jump straight into Bandit.
 
 See the full **[Setup Guide](docs/SETUP.md)** and **[Troubleshooting Guide](docs/TROUBLESHOOTING.md)** for HyperOS/Samsung/OnePlus tips and 5G SA vs NSA notes.
 

@@ -23,6 +23,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -44,8 +45,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.obitoabyss.bandit.R
 import com.obitoabyss.bandit.data.BanditPrefs
+import com.obitoabyss.bandit.data.BanditSessionState
+import com.obitoabyss.bandit.data.CustomCycleStep
 import com.obitoabyss.bandit.data.SessionStatus
 import com.obitoabyss.bandit.data.ToggleMode
+import com.obitoabyss.bandit.telephony.NetworkTransitionEngine
 import com.obitoabyss.bandit.telephony.ShizukuState
 import com.obitoabyss.bandit.telephony.SimInfo
 import com.obitoabyss.bandit.telephony.SimResolution
@@ -58,32 +62,41 @@ fun ControlScreen(
     shizukuState: ShizukuState,
     simResolution: SimResolution,
     currentMask: Long,
-    sessionStatus: SessionStatus,
+    sessionState: BanditSessionState,
     statusNotice: String?,
     sims: List<SimInfo>,
     hasPhonePerm: Boolean,
     selectedSubId: Int,
     selectedMode: ToggleMode,
+    customCycleSteps: List<CustomCycleStep>,
     busy: Boolean,
     onToggle: () -> Unit,
     onShizukuAction: () -> Unit,
     onSelectSim: (Int) -> Unit,
     onRequestPhonePermission: () -> Unit,
     onSelectMode: (ToggleMode) -> Unit,
+    onEditCustomCycle: () -> Unit,
     onResetNormal: () -> Unit
 ) {
     val context = LocalContext.current
     val hasValidSim = simResolution is SimResolution.Resolved
     val simLabel = (simResolution as? SimResolution.Resolved)?.label ?: "No Active SIM"
     val simUnavailableReason = (simResolution as? SimResolution.Unavailable)?.reason
+    val sessionStatus = sessionState.status
 
     val is5gOnly = TelephonyBitmasks.isNrOnly(currentMask)
     val is4gOnly = TelephonyBitmasks.isLteOnly(currentMask)
     val isNrLte = TelephonyBitmasks.isNrLteOnly(currentMask)
+    val is3gOnly = TelephonyBitmasks.isWcdmaOnly(currentMask)
+    val is2gOnly = TelephonyBitmasks.isGsmOnly(currentMask)
+    val shortMaskLabel = TelephonyBitmasks.shortLabelForMask(currentMask)
+    val isNormalAuto = currentMask > 0L && shortMaskLabel == "Normal"
 
     val isLockedForCurrentMode = when (selectedMode) {
         ToggleMode.NR_LTE_TO_PREVIOUS -> isNrLte
         ToggleMode.FORCE_4G_TO_PREVIOUS -> is4gOnly
+        ToggleMode.CYCLE_THREE_WAY -> is5gOnly || is4gOnly
+        ToggleMode.CUSTOM_CYCLE -> currentMask > 0L && !isNormalAuto
         else -> is5gOnly
     }
 
@@ -93,7 +106,10 @@ fun ControlScreen(
         is5gOnly -> "5G Locked"
         isNrLte -> "5G + 4G Only"
         is4gOnly -> "4G Only"
-        currentMask > 0L -> "Normal Network"
+        is3gOnly -> "3G Only"
+        is2gOnly -> "2G Only"
+        isNormalAuto -> "Normal Network"
+        currentMask > 0L -> shortMaskLabel
         sessionStatus == SessionStatus.PENDING_UNCERTAIN -> "Unverified State"
         else -> "Ready"
     }
@@ -104,6 +120,9 @@ fun ControlScreen(
         is5gOnly -> "Forced 5G Only on $simLabel"
         isNrLte -> "2G & 3G blocked on $simLabel"
         is4gOnly -> "Forced 4G Only on $simLabel"
+        is3gOnly -> "Forced 3G Only on $simLabel"
+        is2gOnly -> "Forced 2G Only on $simLabel"
+        currentMask > 0L && !isNormalAuto -> "${TelephonyBitmasks.describeMask(currentMask)} on $simLabel"
         sessionStatus == SessionStatus.PENDING_UNCERTAIN -> "Last change could not be verified on $simLabel"
         else -> "Using $simLabel"
     }
@@ -118,6 +137,18 @@ fun ControlScreen(
             is5gOnly -> "Next: Normal Network"
             is4gOnly -> "Next: Force 5G"
             else -> "Next: 4G Only"
+        }
+        selectedMode == ToggleMode.CUSTOM_CYCLE -> {
+            val (nextIdx, nextStep) = NetworkTransitionEngine.nextCustomCycleStep(
+                steps = customCycleSteps,
+                liveMask = currentMask,
+                session = sessionState
+            )
+            if (nextStep.isRestoreNormal) {
+                "Next: Restore Normal (${nextIdx + 1}/${customCycleSteps.size})"
+            } else {
+                "Next: ${nextStep.label} (${nextIdx + 1}/${customCycleSteps.size})"
+            }
         }
         else -> if (is5gOnly) "Restore Normal Network" else "Turn On Force 5G"
     }
@@ -316,6 +347,12 @@ fun ControlScreen(
 
         items(items = ToggleMode.entries, key = { it.id }) { mode ->
             val selected = selectedMode == mode
+            val subtitleText = if (mode == ToggleMode.CUSTOM_CYCLE) {
+                customCycleSteps.joinToString(" → ") { it.label }
+            } else {
+                mode.description
+            }
+
             Card(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -330,28 +367,50 @@ fun ControlScreen(
                     }
                 )
             ) {
-                Row(
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                        .padding(horizontal = 12.dp, vertical = 10.dp)
                 ) {
-                    RadioButton(
-                        selected = selected,
-                        onClick = { onSelectMode(mode) }
-                    )
-                    Spacer(Modifier.width(8.dp))
-                    Column {
-                        Text(
-                            text = mode.title,
-                            style = MaterialTheme.typography.bodyMedium,
-                            fontWeight = FontWeight.Medium
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        RadioButton(
+                            selected = selected,
+                            onClick = { onSelectMode(mode) }
                         )
-                        Text(
-                            text = mode.description,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
+                        Spacer(Modifier.width(8.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = mode.title,
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.Medium
+                            )
+                            Text(
+                                text = subtitleText,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+
+                    if (mode == ToggleMode.CUSTOM_CYCLE && selected) {
+                        Spacer(Modifier.height(8.dp))
+                        FilledTonalButton(
+                            onClick = onEditCustomCycle,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(start = 12.dp, end = 4.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Edit,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text("Customize Cycle (${customCycleSteps.size} Steps)")
+                        }
                     }
                 }
             }

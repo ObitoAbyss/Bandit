@@ -482,7 +482,7 @@ object ShizukuTelephonyController : TelephonyGateway {
                 ModemApplyResult(outcome = SwitchOutcome.NO_SIM, message = sim.reason)
             }
             is SimResolution.Resolved -> {
-                engine(context).toggle(sim.subId, sim.label, prefs.toggleMode, source)
+                engine(context).toggle(sim.subId, sim.label, prefs.toggleMode, source, prefs.customCycleSteps)
             }
         }
     }

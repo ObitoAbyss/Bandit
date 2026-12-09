@@ -45,6 +45,7 @@ object TelephonyBitmasks {
     const val MASK_NR_ONLY = BIT_NR
     const val MASK_LTE_ONLY = MASK_LTE
     const val MASK_NR_LTE = BIT_NR or MASK_LTE
+    const val MASK_LTE_WCDMA = MASK_LTE or MASK_WCDMA
 
     /** Standard modern GSM/UMTS/TD-SCDMA/LTE/NR automatic cellular mask (excludes IWLAN). */
     const val MASK_DEFAULT_AUTO = BIT_NR or MASK_LTE or MASK_WCDMA or MASK_GSM or BIT_TD_SCDMA
@@ -135,11 +136,77 @@ object TelephonyBitmasks {
         return hasNr && hasLte && !hasOther
     }
 
+    fun isWcdmaOnly(mask: Long): Boolean {
+        if (mask <= 0L) return false
+        val c = cellularBits(mask)
+        val has3g = (c and (MASK_WCDMA or BIT_TD_SCDMA)) != 0L
+        val hasOther = (c and (MASK_WCDMA or BIT_TD_SCDMA).inv()) != 0L
+        return has3g && !hasOther
+    }
+
+    fun isGsmOnly(mask: Long): Boolean {
+        if (mask <= 0L) return false
+        val c = cellularBits(mask)
+        val has2g = (c and MASK_GSM) != 0L
+        val hasOther = (c and MASK_GSM.inv()) != 0L
+        return has2g && !hasOther
+    }
+
+    fun isLteWcdmaOnly(mask: Long): Boolean {
+        if (mask <= 0L) return false
+        val c = cellularBits(mask)
+        val hasLte = (c and MASK_LTE) != 0L
+        val has3g = (c and (MASK_WCDMA or BIT_TD_SCDMA)) != 0L
+        val hasOther = (c and (MASK_LTE or MASK_WCDMA or BIT_TD_SCDMA).inv()) != 0L
+        return hasLte && has3g && !hasOther
+    }
+
+    fun buildCustomMask(
+        nr: Boolean,
+        lte: Boolean,
+        wcdma: Boolean,
+        gsm: Boolean
+    ): Long {
+        var result = 0L
+        if (nr) result = result or BIT_NR
+        if (lte) result = result or MASK_LTE
+        if (wcdma) result = result or MASK_WCDMA
+        if (gsm) result = result or MASK_GSM
+        return result
+    }
+
+    fun shortLabelForMask(mask: Long): String {
+        if (mask <= 0L) return "Normal"
+        if (isNrOnly(mask)) return "5G Only"
+        if (isLteOnly(mask)) return "4G Only"
+        if (isNrLteOnly(mask)) return "5G + 4G"
+        if (isLteWcdmaOnly(mask)) return "4G + 3G"
+        if (isWcdmaOnly(mask)) return "3G Only"
+        if (isGsmOnly(mask)) return "2G Only"
+
+        val c = cellularBits(mask)
+        val hasNr = (c and BIT_NR) != 0L
+        val hasLte = (c and MASK_LTE) != 0L
+        val has3g = (c and (MASK_WCDMA or BIT_TD_SCDMA)) != 0L
+        val has2g = (c and MASK_GSM) != 0L
+        if (hasNr && hasLte && has3g && has2g) return "Normal"
+
+        val parts = mutableListOf<String>()
+        if (hasNr) parts.add("5G")
+        if (hasLte) parts.add("4G")
+        if (has3g) parts.add("3G")
+        if (has2g) parts.add("2G")
+        return if (parts.isNotEmpty()) parts.joinToString("+") else "Custom"
+    }
+
     fun describeMask(mask: Long): String {
         if (mask <= 0L) return "Unknown"
         if (isNrOnly(mask)) return "5G Only (NR)"
         if (isLteOnly(mask)) return "4G Only (LTE)"
         if (isNrLteOnly(mask)) return "5G + 4G Only"
+        if (isLteWcdmaOnly(mask)) return "4G + 3G Only"
+        if (isWcdmaOnly(mask)) return "3G Only"
+        if (isGsmOnly(mask)) return "2G Only"
         val c = cellularBits(mask)
         val hasNr = (c and BIT_NR) != 0L
         val hasLte = (c and MASK_LTE) != 0L
@@ -148,13 +215,12 @@ object TelephonyBitmasks {
         val hasCdma = (c and MASK_CDMA_EVDO) != 0L
         return when {
             hasNr && hasLte && has3g && has2g && hasCdma -> "Global Auto (5G/4G/3G/2G/CDMA)"
-            hasNr && hasLte && (has3g || has2g) -> "Auto (5G/4G/3G/2G)"
-            hasLte && (has3g || has2g) -> "4G / 3G / 2G Auto"
+            hasNr && hasLte && has3g && has2g -> "Auto (5G/4G/3G/2G)"
+            hasNr && hasLte && (has3g || has2g) -> shortLabelForMask(mask)
+            hasLte && has3g && has2g -> "4G / 3G / 2G Auto"
             has3g && has2g -> "3G / 2G"
-            has3g -> "3G Only"
-            has2g -> "2G Only"
             hasCdma -> "CDMA / EVDO"
-            else -> "Custom (0x${mask.toString(16)})"
+            else -> shortLabelForMask(mask)
         }
     }
 
